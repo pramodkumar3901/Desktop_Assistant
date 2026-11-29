@@ -35,6 +35,7 @@ from pathlib import Path
 from tkinter import filedialog
 from tkinter import font as tkfont
 
+import blip_caret
 import blip_chat
 import blip_session
 import blip_skills
@@ -57,7 +58,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -196,6 +197,16 @@ EMOTES = {
     "dizzy": ["I counted all my pixels. Twice. Now I'm dizzy."],
 }
 STRIDE = 11        # step length while walking, in unscaled pixels
+# Keeping out of your way. Distances are screen pixels at 100% scaling.
+CARET_BEHIND = 170   # room left clear before the typing cursor: what you just typed
+CARET_AHEAD = 240    # and after it: where you're typing next
+CARET_PAD = 14       # and above and below its line
+POINTER_PAD = 40     # room left around a mouse pointer that was resting on Blip
+POINTER_REST = 1.2   # seconds on Blip without a click before it steps aside
+ASIDE_SPEED = 480    # how fast it gets out of the way, per second
+ASIDE_GAP = 30       # how far beyond the clear room it goes
+JUMP_FROM = 110      # walking at the cursor, it takes off this far short of the room
+JUMP_LEAST = 60      # and closer than this it's too late to clear it, so it turns back
 WALK_SPEED = 45    # unscaled pixels per second
 SWING_LIMIT = 0.95  # how far (radians) Blip may swing while hanging
 MOONWALK_SPEED = 55  # unscaled pixels per second, gliding backwards
@@ -1201,6 +1212,10 @@ class Blip:
         self.pivot_vx = 0.0
         self.drag_started = 0.0
         self.near_since, self.loved = None, False
+        self.aside_to = None     # where it's heading to get out of your way
+        self.vault = None        # a jump over the typing cursor, while it happens
+        self.pointer_since = None  # since when the mouse has been on it
+        self.caret = parent.caret if parent else blip_caret.CaretWatcher(log)
         self.blink_face = "blink"
         self.emote_face = "love"
         self.face_now = "normal"
@@ -1599,6 +1614,7 @@ class Blip:
                 return  # still just a click
             self.dragging = True
             self.chute, self.vx, self.trail = None, 0.0, []
+            self.vault, self.aside_to = None, None
             self.pivot = (off_x, off_y)
             self.drag_started = time.time()
             self.last_pivot_x, self.pivot_vx = None, 0.0
@@ -2462,6 +2478,7 @@ class Blip:
         self.hush()
         self.act = None if self.act != "wait" else self.act
         self.press, self.dragging, self.leap = None, False, None
+        self.vault, self.aside_to = None, None
         self.air, self.vx, self.chute = 0.0, 0.0, None
         distance = abs(stop_x - self.x)
         self.door = {"kind": kind, "side": side, "edge": float(edge), "stop": float(stop_x),
@@ -2905,7 +2922,8 @@ class Blip:
                 self.skill_queue[name] = now
 
     def free_for_skill(self):
-        return (self.act is None and not self.skill and not self.bubble_until
+        return (self.aside_to is None and not self.vault
+                and self.act is None and not self.skill and not self.bubble_until
                 and not self.menu_open and not self.dragging and self.air == 0
                 and not self.vx and not self.leap and not self.door and not self.drafting
                 and not self.ask_box and not self.chat_turn)
@@ -3153,6 +3171,7 @@ class Blip:
                 and not self.menu_open and self.jump_started is None
                 and not self.dragging and self.air == 0 and not self.vx and not self.leap
                 and not self.door and not self.ask_box and not self.chat_turn
+                and self.aside_to is None and not self.vault
                 and now > self.next_antic)
 
     # -- animation
@@ -3170,7 +3189,8 @@ class Blip:
         if self.leap:
             return int(self.leap_floor) - self.h
         hop = self.px(self.pose.get("lift", 0)) if self.act == "skill" else 0
-        return self.area()[3] - self.h - int(self.jump_height(time.time()) + self.air + hop)
+        return self.area()[3] - self.h - int(self.jump_height(time.time()) + self.air + hop
+                                             + self.vault_height())
 
     def watch_mouse(self):
         """Look at the mouse when it is near; return True while it is near."""
@@ -3200,7 +3220,187 @@ class Blip:
         self.look = tuple(a + (b - a) * 0.35 for a, b in zip(self.look, target))
         return near
 
+    # -- keeping out of your way
+
+    def body_box(self):
+        """Where Blip itself is on the screen (most of its window is see-through)."""
+        centre, bottom = self.x + self.w / 2, self.window_y() + self.h
+        return (centre - 52 * self.s, bottom - 100 * self.s, centre + 52 * self.s, bottom)
+
+    def card_box(self):
+        """Where the speech card is on the screen, or None."""
+        if not self.bubble_until:
+            return None
+        width, height = self.bubble_size
+        left, top, right, _ = self.area()
+        x = min(max(int(self.x) + self.w // 2 - width // 2, left), right - width)
+        anchor = self.upx(4) if self.chute else int(self.head_y)
+        y = max(self.window_y() + anchor - height + self.upx(4), top)
+        return (x, y, x + width, y + height)
+
+    def caret_zone(self):
+        """The room to keep clear around the typing cursor, or None."""
+        rect = self.caret.rect
+        if not rect:
+            return None
+        x1, y1, x2, y2 = rect
+        pad = self.upx(CARET_PAD)
+        return (x1 - self.upx(CARET_BEHIND), y1 - pad,
+                x2 + self.upx(CARET_AHEAD), y2 + pad)
+
+    def covers(self, zone):
+        """True if Blip or its card is over any of the zone."""
+        return any(box and box[0] < zone[2] and zone[0] < box[2]
+                   and box[1] < zone[3] and zone[1] < box[3]
+                   for box in (self.body_box(), self.card_box()))
+
+    def clear_spot(self, zone):
+        """The nearest x that puts Blip and its card beside the zone, or None."""
+        half = 52 * self.s
+        if self.bubble_until:
+            half = max(half, self.bubble_size[0] / 2)
+        reach = half + self.upx(ASIDE_GAP)
+        left, _, right, _ = self.area()
+        spots = [centre - self.w / 2 for centre in (zone[0] - reach, zone[2] + reach)]
+        spots = [x for x in spots if left <= x <= right - self.w]
+        return min(spots, key=lambda x: abs(x - self.x), default=None)
+
+    def in_the_way(self, now):
+        """The zone Blip should leave now, or None. A mouse that has just arrived on
+        Blip or its card is about to click, so then it stays put."""
+        mx, my = self.root.winfo_pointerxy()
+
+        def under(box):
+            return box and box[0] <= mx <= box[2] and box[1] <= my <= box[3]
+
+        if under(self.card_box()):
+            self.pointer_since, self.aside_to = None, None
+            return None
+        if under(self.body_box()):
+            self.aside_to = None
+            if self.press or self.ask_box:
+                self.pointer_since = None
+            elif self.pointer_since is None:
+                self.pointer_since = now
+            elif now - self.pointer_since > POINTER_REST:
+                pad = self.upx(POINTER_PAD)
+                return (mx - pad, my - pad, mx + pad, my + pad)
+            return None
+        self.pointer_since = None
+        zone = self.caret_zone()
+        return zone if zone and self.covers(zone) else None
+
+    def plan_vault(self, now, zone):
+        """A jump from here that carries Blip clean over the zone, or None: too near
+        or too far, nowhere to land, or the cursor too high to clear."""
+        if self.direction == 0:
+            return None
+        half, centre = 52 * self.s, self.x + self.w / 2
+        near, far = (zone[0], zone[2]) if self.direction > 0 else (zone[2], zone[0])
+        run = (near - centre) * self.direction - half
+        if not self.upx(JUMP_LEAST) <= run <= self.upx(JUMP_FROM):
+            return None
+        left, top, right, floor = self.area()
+        need = floor - zone[1]  # how high its feet must be while over the zone
+        if need <= 0 or zone[3] <= floor - 100 * self.s:
+            return None  # nothing there to jump over
+        land = far + self.direction * (half + run)
+        land = min(max(land, left + self.w / 2), right - self.w / 2)
+        room = (land - far) * self.direction - half  # clear ground past the zone
+        if room < self.upx(ASIDE_GAP):
+            return None
+        span = abs(land - centre)
+        share = min(run, room) / span  # of the jump spent short of, or past, the zone
+        return self.arc(now, land - self.w / 2, need / (4 * share * (1 - share)))
+
+    def hop_across(self, now, spot):
+        """When the only way out is past the typing cursor: a jump over it from where
+        Blip stands, high enough that the cursor itself is never covered. Or None."""
+        rect = self.caret.rect
+        if not rect:
+            return None
+        middle = (rect[0] + rect[2]) / 2
+        start, end = self.x + self.w / 2, spot + self.w / 2
+        if (start - middle) * (end - middle) >= 0:
+            return None  # it doesn't have to cross the cursor
+        floor = self.area()[3]
+        need = floor - rect[1] + self.upx(6)
+        reach = 52 * self.s + self.upx(8)
+        # how far through the jump Blip's body first and last passes over the cursor
+        shares = sorted((middle + edge - start) / (end - start) for edge in (-reach, reach))
+        if need <= 0 or shares[0] <= 0 or shares[1] >= 1:
+            return None  # already over it, or nothing to clear
+        return self.arc(now, spot, need / min(4 * k * (1 - k) for k in shares))
+
+    def arc(self, now, to, height):
+        """A jump to `to`, or None if it would take Blip off the top of the screen."""
+        height += self.upx(8)
+        _, top, _, floor = self.area()
+        if height > floor - top - self.h:
+            return None
+        seconds = 0.8 + 0.35 * min(1.0, height / self.upx(250))
+        return {"at": now, "from": self.x, "to": to, "height": height,
+                "seconds": seconds, "done": 0.0}
+
+    def vault_height(self):
+        """How high the jump has Blip now: in step with how far along it has moved."""
+        if not self.vault:
+            return 0.0
+        k = self.vault["done"]
+        return self.vault["height"] * 4 * k * (1 - k)
+
+    def vault_step(self, now):
+        v = self.vault
+        k = min(1.0, (now - v["at"]) / v["seconds"])
+        v["done"] = k
+        self.x = v["from"] + (v["to"] - v["from"]) * k
+        if k >= 1:
+            self.vault = None
+            self.mode, self.mode_until = "walk", now + random.uniform(2, 5)
+
+    def step_aside(self, now):
+        """Get off the typing cursor, or out from under a resting mouse. True while
+        Blip is on its way."""
+        if self.dragging or self.air > 0 or self.leap or self.chute or self.vx \
+                or self.menu_open:
+            self.aside_to, self.pointer_since = None, None
+            return False
+        zone = self.in_the_way(now)
+        if zone:
+            spot = self.clear_spot(zone)
+            if spot is not None:
+                self.aside_to = spot
+        if self.aside_to is None:
+            return False
+        if self.skill:
+            self.stop_skill()
+        if self.act not in (None, "wait", "download"):
+            self.act, self.lean = None, None
+        self.vault = self.hop_across(now, self.aside_to)
+        if self.vault:
+            self.direction = 1 if self.aside_to > self.x else -1
+            self.aside_to = None
+            return False
+        distance = self.aside_to - self.x
+        step = min(abs(distance), self.upx(ASIDE_SPEED) * self.FRAME_MS / 1000)
+        self.direction = 1 if distance > 0 else -1
+        self.x += self.direction * step
+        self.gait = (self.gait + min(step / (2 * STRIDE * self.s), 0.09)) % 1
+        self.step = self.gait * 2 * math.pi
+        if abs(distance) <= step:
+            self.aside_to = None
+            self.next_antic = now + random.uniform(*ANTIC_GAP)
+            self.mode, self.mode_until = "rest", now + 3
+        return True
+
     def move(self, now):
+        if self.vault:
+            self.vault_step(now)
+            return False
+        if self.step_aside(now):
+            return True
+        if self.vault:
+            return False  # just took off
         if now > self.mode_until:
             if self.mode == "walk":
                 self.mode, self.mode_until = "rest", now + random.uniform(1.5, 4)
@@ -3225,6 +3425,13 @@ class Blip:
         walking = (self.mode == "walk" and self.act is None and not self.watching
                    and not self.bubble_until and not self.menu_open and not self.ask_box
                    and self.jump_started is None and grounded and not self.vx)
+        zone = self.caret_zone() if grounded else None
+        was_clear = not (zone and self.covers(zone))
+        before = self.x
+        if walking and zone and was_clear:
+            self.vault = self.plan_vault(now, zone)
+            if self.vault:
+                return False  # up and over
         if self.act == "skate" and grounded:
             self.x += self.direction * 170 * self.s * self.FRAME_MS / 1000
         if self.act == "moonwalk" and grounded:
@@ -3240,6 +3447,9 @@ class Blip:
             # foot keeps exactly still on the ground.
             self.gait = (self.gait + distance / (2 * STRIDE * self.s)) % 1
             self.step = self.gait * 2 * math.pi
+        if zone and was_clear and self.x != before and self.covers(zone):
+            self.x = before  # that way is where you're typing: turn back
+            self.direction = -self.direction
         left, _, right, _ = self.area()
         if grounded and (self.x <= left or self.x >= right - self.w):
             going = -1 if self.x <= left else 1
@@ -3265,7 +3475,7 @@ class Blip:
             if abs(self.swing_omega) > 3.5:
                 return "dizzy"
             return "worried"
-        if self.leap:
+        if self.leap or self.vault:
             return "excited"
         if self.chute:
             return "surprised" if now - self.chute_at < 0.5 else "happy"
@@ -3339,7 +3549,8 @@ class Blip:
         t = max(0.0, now - self.act_start)  # an act may start a moment after `now`
         c.delete("all")
         lw = max(2, self.px(2))
-        airborne = self.dragging or self.air > 0 or bool(self.leap)
+        airborne = (self.dragging or self.air > 0 or bool(self.leap)
+                    or bool(self.vault))
 
         pose = self.pose if act == "skill" else {}
         sway = math.sin(t * 7) * 6 * s if act == "dance" else pose.get("sway", 0.0) * s
