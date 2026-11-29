@@ -56,6 +56,20 @@ The right-click menu, in three groups:
 | **Quiet mode** | No random antics |
 | **Bye, Blip (quit)** | Walks out through a door and closes Blip |
 
+## Out of your way
+
+- **Typing:** if Blip or its card would cover your typing cursor, it hurries to one side,
+  leaving room for what you've typed and what comes next, and doesn't wander back.
+- **Over the top:** when its stroll heads for your typing cursor, it takes off well short
+  of it and jumps right over. If there's nowhere to land, or the cursor is too high, it
+  turns back. It also hops over the cursor when the only way out is past it.
+- **Mouse:** rest the pointer on Blip for about a second without clicking and it steps
+  aside. Move onto it and click as usual, and it stays put.
+
+Blip only asks Windows **where** the typing cursor is, never what you type or what's in
+the window. Browsers, apps built on them (such as VS Code, Slack and the Claude app) and
+classic Windows text boxes usually say. Some apps don't, and there Blip can't tell.
+
 ## Chat with Claude
 
 Click Blip, type a question or a task and press **Enter** (Shift+Enter adds a line, Esc
