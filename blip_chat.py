@@ -27,7 +27,7 @@ class AskBox:
         c = colors
 
         win = self.win = tk.Toplevel(master)
-        win.title("Ask Claude through Blip")
+        win.title("Ask Blip")
         win.overrideredirect(True)
         win.configure(bg=c["border"])
         win.attributes("-topmost", True)
@@ -48,7 +48,7 @@ class AskBox:
         head = tk.Frame(card, bg=c["card"])
         head.pack(fill="x", padx=pad, pady=(pad // 2, 0))
         label(head, "●", color=c["accent"], font="tag").pack(side="left")
-        label(head, "ASK CLAUDE", font="tag").pack(side="left", padx=(4, 0))
+        label(head, "ASK BLIP", font="tag").pack(side="left", padx=(4, 0))
         label(head, "×", self.close).pack(side="right")
 
         # The text box fills a frame of a fixed pixel width, whatever the font.

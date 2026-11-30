@@ -37,6 +37,7 @@ from tkinter import font as tkfont
 
 import blip_caret
 import blip_chat
+import blip_helper
 import blip_session
 import blip_skills
 
@@ -57,7 +58,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -66,7 +67,7 @@ APP_DIR = Path(__file__).resolve().parent
 UPDATE_NOTE = APP_DIR / "blip_update.json"   # tells the new version it was just installed
 UPDATE_BACKUP = APP_DIR / ".update_backup"
 UPDATE_KEEP = {"blip_settings.json", "blip_alerts.json", "blip.log", "blip_update.json",
-               "blip_recent.json"}
+               "blip_recent.json", "blip_data.json"}
 SETTINGS_FILE = Path(__file__).with_name("blip_settings.json")
 # Where Blip tells blip_hook.py how to reach it: a random port and a secret token.
 ALERTS_FILE = Path(__file__).with_name("blip_alerts.json")
@@ -252,7 +253,8 @@ CHAT_GUARD = 0.7         # seconds before Allow counts, so a stray click can't a
 DRAFT_HOTKEY_LABEL = "Ctrl+Alt+I"
 HIDE_HOTKEY_LABEL = "Ctrl+Alt+Q"
 # Global hotkeys, all Ctrl+Alt plus a letter: (letter, what is queued, label)
-HOTKEYS = [("I", "improve", DRAFT_HOTKEY_LABEL), ("Q", "toggle", HIDE_HOTKEY_LABEL)]
+HOTKEYS = [("I", "improve", DRAFT_HOTKEY_LABEL), ("Q", "toggle", HIDE_HOTKEY_LABEL),
+           ("S", "screen", "Ctrl+Alt+S")]
 EDITOR_PROMPT = (
     "You are a careful writing editor. Rewrite the draft between <draft> tags following "
     "the instruction. Keep the author's language, voice, meaning, names, numbers, links and "
@@ -509,7 +511,7 @@ def rewrite_with_claude(text, instruction, current=None, feedback=None, earlier=
 
 def start_hotkey(hotkeys):
     """Listen anywhere in Windows: Ctrl+Alt+I improves the text on the clipboard,
-    Ctrl+Alt+Q hides Blip or brings it back."""
+    Ctrl+Alt+Q hides Blip or brings it back, Ctrl+Alt+S asks about your screen."""
     def run():
         MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, WM_HOTKEY = 0x1, 0x2, 0x4000, 0x0312
         actions = {}
@@ -1093,8 +1095,9 @@ CLAUDE_HELP = (
 
 # --- The pet -----------------------------------------------------------------
 
-class Blip:
+class Blip(blip_helper.Assistant):
     FRAME_MS = 33
+    find_claude = staticmethod(find_claude)
 
     def __init__(self, root, lines, alerts=None, hotkeys=None, parent=None, task=None):
         self.root = root
@@ -1245,6 +1248,7 @@ class Blip:
             self.size_var.trace_add("write", lambda *_: self.resize(self.size_var.get()))
             self.hidden = False
             self.tray_events = queue.Queue()
+            self.init_assistant(settings, log)
             self.library = blip_skills.Library([SKILLS_DIR, MY_SKILLS_DIR])
             self.library.refresh()
             self.log_skill_problems()
@@ -1322,7 +1326,9 @@ class Blip:
             return tk.Menu(menu, tearoff=0, font=font)
 
         # 1. Things Blip does for you
-        menu.add_command(label="Ask Claude…", command=self.open_ask)
+        menu.add_command(label="Ask Blip…", command=self.open_ask)
+        self.assistant_menu(menu, submenu)
+        menu.add_separator()
         chat = submenu()
         chat.add_command(label="Show the last reply", command=self.show_reply)
         chat.add_command(label="Open in the Claude app", command=self.open_chat_in_claude)
@@ -1366,6 +1372,10 @@ class Blip:
         updates.add_command(label="Check for updates now", command=self.check_updates)
         menu.add_cascade(label="Updates", menu=updates)
         menu.add_checkbutton(label="Quiet mode (no random antics)", variable=self.quiet)
+        menu.add_checkbutton(label="Morning briefing and wrap-up",
+                             variable=self.daily_briefing)
+        menu.add_checkbutton(label="Wait while I'm busy or away",
+                             variable=self.good_timing)
         menu.add_command(label="Bye, Blip (quit)", command=self.quit)
 
     def toggle_clones(self):
@@ -1533,7 +1543,8 @@ class Blip:
                        "chat_session": self.chat_session,
                        "chat_started": self.chat_started,
                        "chat_folder": self.chat_dir,
-                       "skills_off": sorted(self.skills_off)})
+                       "skills_off": sorted(self.skills_off),
+                       **self.assistant_settings()})
 
     def on_press(self, event):
         if self.door:
@@ -1926,7 +1937,7 @@ class Blip:
             self.act = None
         self.next_antic = time.time() + random.uniform(*ANTIC_GAP)
         self.hush()
-        links = [("New chat", self.new_chat)]
+        links = [("My stuff", self.show_stuff), ("New chat", self.new_chat)]
         if self.chat_started:
             links.append(("Open in Claude", self.open_chat_in_claude))
 
@@ -1935,7 +1946,7 @@ class Blip:
 
         colors, fonts = self.chat_style()
         self.ask_box = blip_chat.AskBox(self.root, colors, fonts, self.upx(270),
-                                        self.ask_draft, self.ask, links, closed)
+                                        self.ask_draft, self.handle_message, links, closed)
         self.ask_at = None
         self.place_ask()
         self.ask_box.focus()
@@ -1973,7 +1984,7 @@ class Blip:
         self.chat_progress = "Thinking…"
         self.chat_turn = blip_session.Turn(
             exe, self.chat_message, self.chat_session, self.chat_started,
-            self.chat_folder(), self.chat_events, log)
+            self.chat_folder(), self.chat_events, log, self.chat_extra())
         if self.act is None:
             self.act, self.act_start = "wait", time.time()
         self.show_chat_status()
@@ -2615,6 +2626,7 @@ class Blip:
                 and not self.menu_open and not self.clones and not self.leap
                 and not self.ask_box and not self.chat_turn
                 and now > self.bubble_until - 0.5 and not self.chat_open()
+                and not self.assistant_busy()
                 and not self.working_on_claude(now))
 
     def start_install(self, now):
@@ -2693,6 +2705,8 @@ class Blip:
                 self.toggle_hidden()
             elif self.hidden:
                 later.append(action)  # rewriting waits until Blip is back
+            elif action == "screen":
+                self.start_screen()
             else:
                 self.start_draft(action)
         for action in later:
@@ -2863,7 +2877,8 @@ class Blip:
                 and self.act is None and not self.skill and not self.bubble_until
                 and not self.menu_open and not self.dragging and self.air == 0
                 and not self.vx and not self.leap and not self.door and not self.drafting
-                and not self.ask_box and not self.chat_turn)
+                and not self.ask_box and not self.chat_turn
+                and not self.assistant_busy())
 
     def run_skill(self, name):
         """Perform a skill now."""
@@ -3105,6 +3120,8 @@ class Blip:
                 and not self.menu_open and self.jump_started is None
                 and not self.dragging and self.air == 0 and not self.vx and not self.leap
                 and not self.door and not self.ask_box and not self.chat_turn
+                and (self.parent is not None or not (
+                    self.holding() or self.job or self.assistant_window_open()))
                 and self.aside_to is None and not self.vault
                 and now > self.next_antic)
 
@@ -4566,6 +4583,8 @@ class Blip:
                     and event.get("source") != "claude-desktop"):
                 continue  # Blip is already showing this one itself
             clone = self.clones.get(sid)
+            if kind == "Stop":
+                self.note_claude_done(event)
             if clone and self.claude_alerts.get():
                 clone.task_event(event)
                 continue
@@ -4576,7 +4595,7 @@ class Blip:
             if (kind in ("Stop", "UserPromptSubmit") and self.claude_alerts.get()
                     and event.get("source") != "test"):
                 self.skill_triggers("done" if kind == "Stop" else "prompt")
-            if kind in ("Stop", "Notification", "Say"):
+            if kind in ("Stop", "Notification", "Say") and not self.hold_alert(event):
                 self.pending_alerts.append(event)
         if not self.claude_alerts.get():
             self.pending_alerts.clear()
@@ -4689,6 +4708,8 @@ class Blip:
             self.hush()
         elif kind == "Stop":
             task["state"], task["since"] = "done", now
+            if self.parent.hold_alert(event):
+                return
             self.jump()
             self.mood("excited", 2.5)
             self.say(random.choice(CLONE_DONE).format(project=task["project"]),
@@ -4752,6 +4773,8 @@ class Blip:
         if self.parent is None:
             self.take_tray()
             self.take_hotkeys()
+            if self.alive:
+                self.assistant_step(now)
             if self.hidden and self.chat_turn and any(
                     kind in ("permission", "reply", "error")
                     for _, kind, _ in list(self.chat_events.queue)):
@@ -4777,7 +4800,7 @@ class Blip:
                 self.mood("happy", 1.2)
                 self.say(line, tag=KIND_TAGS.get(kind, "Blip"))
         elif (self.act == "wait" and not self.lines.waiting and not self.drafting
-              and not self.chat_turn):
+              and not self.chat_turn and not getattr(self, "job", None)):
             self.act = None
 
         self.watching = self.watch_mouse()
