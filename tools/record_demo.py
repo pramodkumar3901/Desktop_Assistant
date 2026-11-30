@@ -50,7 +50,7 @@ blip.raise_overlay = lambda w: None
 SX, SY, W, H = 300, 200, 720, 440  # the stage, on the real screen
 stage = (SX, SY, SX + W, SY + H)
 blip.monitors = lambda: [{"rect": stage, "work": stage, "dpi": 96, "primary": True}]
-blip.load_settings = lambda: {"size": "normal", "accessory": "music", "quiet": True}
+blip.load_settings = lambda: {"size": "normal", "quiet": True}
 blip.save_settings = lambda *_: None
 blip.Tray = lambda *a, **k: None
 blip.Blip.tick = lambda self: None
@@ -76,6 +76,7 @@ random.seed(3)
 orig_choice = random.choice
 b = blip.Blip(root, Lines())
 b.next_antic = float("inf")
+b.rotation, b.next_swap = "music", float("inf")
 mouse = [(-5000, -5000)]
 blip.tk.Misc.winfo_pointerxy = lambda self: mouse[0]
 

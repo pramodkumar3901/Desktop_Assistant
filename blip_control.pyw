@@ -53,7 +53,7 @@ def main():
     elif action == "restart":
         stop()
         start()
-    elif action == "reset":  # forget the accessory and Quiet mode, then start fresh
+    elif action == "reset":  # forget the size and Quiet mode, then start fresh
         stop()
         SETTINGS.unlink(missing_ok=True)
         start()
