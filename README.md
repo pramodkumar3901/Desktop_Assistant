@@ -49,7 +49,8 @@ The right-click menu, in three groups:
 | **Ask Blip…** | The same box as clicking Blip |
 | **My stuff, Today's briefing, Wrap up my day, Focus** | [Your assistant](#your-assistant) |
 | **Help with copied text, Ask about my screen** | [Copied text and your screen](#copied-text-and-your-screen) |
-| **Claude chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks |
+| **Chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks (the app and tasks are Claude only) |
+| **AI service** | [Claude, ChatGPT, Antigravity or GitHub Copilot](#ai-service) |
 | **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
 | **Say something** | A line of encouragement, a joke or a check-in |
 | **Skills** | Moonwalk, Take a corner break, your skills, Turn skills on or off, Open my skills folder |
@@ -157,6 +158,54 @@ doesn't save the picture. Esc cancels.
   Claude with no tools and aren't saved as chats.
 - A website watcher visits the address you gave it.
 
+## AI service
+
+Blip thinks with **Claude** unless you pick another under **AI service** in its menu. Each
+one runs through its own command-line tool and your own sign-in, and counts against that
+plan. The choice covers Blip's lines, rewrites, understanding free-form requests, copied
+text, screen questions and chat. Where this README says Claude for those, read the
+service you chose. Blip never switches to another service by itself.
+
+| Service | Needs | Chat | Screen pictures | Tested |
+| --- | --- | --- | --- | --- |
+| **Claude** (default) | `claude`, signed in | Answers and tasks, with **Allow** / **Deny** | Yes | Yes |
+| **ChatGPT (Codex)** | `codex`, then `codex login` | Answers only | Yes | Yes, with Codex CLI 0.172.0 |
+| **Antigravity** | `agy`, signed in | Answers only | No | Yes, with version 1.5.6 |
+| **GitHub Copilot** | `copilot`, then `copilot login` | Answers only | No | **No** |
+
+**Answers only** means that chat can't read your files, run commands or open in an app.
+Blip keeps that conversation in memory, so quitting, **New chat** or switching forgets it.
+Claude Code alerts and mini Blips are about your Claude Code sessions, whichever service
+you pick.
+
+Switching away from Claude asks you to confirm, because your text then goes to that
+company. Copied text and pictures can carry hidden instructions, so Blip turns off what it
+can in each tool:
+
+- **Claude:** no tools for one-off questions.
+- **ChatGPT (Codex):** read-only sandbox, web search and its acting features off, your
+  Codex config and rules ignored, nothing saved as a session. A screen picture goes through
+  a temporary file that's deleted after the question. In testing it couldn't read or write
+  a file or search the web.
+- **Antigravity:** rules added for Blip's runs only block its file, command, web-page and
+  MCP tools; your own settings aren't changed. In testing that stopped reading and writing
+  files, including through helper agents, `@file` mentions and browser requests.
+  **Web search stayed on**, so hidden text could make it search for what you copied.
+  Without Blip's rules it read and wrote files without asking. It also keeps its own record
+  of every question, and its own global instructions still apply.
+- **GitHub Copilot:** asked to use no tools, following GitHub's documentation. **None of
+  this has been tested.**
+
+These protections rely on each tool's own options, which an update of that tool could
+change. For anything sensitive, Claude or ChatGPT are the tighter choices.
+
+**Models.** Claude uses `claude-sonnet-5-5` (change it with `BLIP_MODEL`). The others use
+their tool's default. To pick one, add it to `blip_settings.json` while Blip is closed:
+`"models": {"antigravity": "gemini-3.8-flash-medium"}`.
+
+**Adding a service:** write a `Provider` in `blip_providers.py`, giving the command to run
+and how to read its answer.
+
 ## Out of your way
 
 - **Typing:** if Blip or its card would cover your typing cursor, it hurries to one side,
@@ -197,7 +246,7 @@ the card, there's no Allow until you've opened it with **See all**. Reading file
 folder and anything your Claude Code settings already allow run without asking.
 
 **The task folder** is the folder that holds Blip's own folder, until you pick another with
-**Claude chat → Choose the folder for tasks**. Changing it starts a new chat. Claude Code
+**Chat → Choose the folder for tasks**. Changing it starts a new chat. Claude Code
 uses that folder's own settings, hooks and `CLAUDE.md` without showing its usual "do you
 trust this folder?" question, so only choose folders you trust.
 
@@ -305,7 +354,7 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 ## Needs
 
 - Windows and Python 3 (standard library only, nothing to install)
-- The `claude` command, signed in
+- The `claude` command, signed in, or another [AI service](#ai-service)
 
 ## About the lines
 
@@ -327,8 +376,9 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
   [ask about it](#copied-text-and-your-screen).
   [Chat](#chat-with-claude) is different: it's a full Claude Code session, so it sends what
   you type, and Claude can read files in the task folder.
-- Blip uses `claude-sonnet-5-5` for its lines, rewrites and chat. Set the `BLIP_MODEL`
-  environment variable to use another one.
+- With Claude, Blip uses `claude-sonnet-5-5` for its lines, rewrites and chat. Set the
+  `BLIP_MODEL` environment variable to use another one. For other services, see
+  [AI service](#ai-service).
 - If a call fails, Blip says so and writes the reason to `blip.log`.
 
 ## Claude Code
