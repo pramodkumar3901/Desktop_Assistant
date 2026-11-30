@@ -116,7 +116,8 @@ def plain(text):
 class Turn:
     """One message to Claude and everything that comes back."""
 
-    def __init__(self, exe, message, session, resume, folder, events, log):
+    def __init__(self, exe, message, session, resume, folder, events, log, extra=""):
+        self.extra = extra  # more for Claude to know, such as what Blip remembers
         self.exe, self.message, self.folder = exe, message, str(folder)
         self.session, self.resume = session, resume
         self.events, self.log = events, log
@@ -132,7 +133,7 @@ class Turn:
                 # Anything that needs your OK comes here as a request.
                 "--permission-mode", "manual", "--permission-prompt-tool", "stdio",
                 "--disallowedTools", "AskUserQuestion",  # it asks in words instead
-                "--append-system-prompt", CHAT_PROMPT,
+                "--append-system-prompt", CHAT_PROMPT + self.extra,
                 *(["--resume", self.session] if self.resume
                   else ["--session-id", self.session, "--name", "Blip"])]
 

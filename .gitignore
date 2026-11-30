@@ -8,4 +8,6 @@ __pycache__/
 blip_update.json
 .update_backup/
 blip_recent.json
+# Your reminders, to-dos and notes
+blip_data.json*
 my_skills/

@@ -36,7 +36,7 @@ it back). Right-click it for **Hide Blip / Show Blip** (it leaves or returns thr
 | You do | Blip does |
 | --- | --- |
 | Move the mouse close | Stops, turns its eyes and head toward it (and wakes up if napping). Stay a while and it gets heart eyes |
-| Click Blip | Jumps and opens a box above it to [ask Claude](#chat-with-claude). Click again to close it |
+| Click Blip | Jumps and opens a box above it for [your assistant](#your-assistant) or [Claude](#chat-with-claude). Click again to close it |
 | Drag Blip | Hangs from where you grabbed it and swings as you move it, legs dangling; let go and it falls, lands and is dizzy |
 | Throw Blip | Flick it as you let go and it flies, bouncing off the screen edges. If the fall gets dangerous it opens a **parachute**, or a **hang-glider** when it's flying sideways fast, and lands safely; a low throw makes it skid |
 | Right-click Blip | The menu below |
@@ -46,7 +46,9 @@ The right-click menu, in three groups:
 
 | Menu | Holds |
 | --- | --- |
-| **Ask Claude…** | The same box as clicking Blip |
+| **Ask Blip…** | The same box as clicking Blip |
+| **My stuff, Today's briefing, Wrap up my day, Focus** | [Your assistant](#your-assistant) |
+| **Help with copied text, Ask about my screen** | [Copied text and your screen](#copied-text-and-your-screen) |
 | **Claude chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks |
 | **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
 | **Say something** | A line of encouragement, a joke or a check-in |
@@ -55,7 +57,105 @@ The right-click menu, in three groups:
 | **Look** | Size (Tiny, the default; Medium; Large) |
 | **Updates** | The version, Update automatically, Check for updates now |
 | **Quiet mode** | No random antics |
+| **Morning briefing and wrap-up** | The two daily cards |
+| **Wait while I'm busy or away** | [Good timing](#focus-and-good-timing) |
 | **Bye, Blip (quit)** | Walks out through a door and closes Blip |
+
+## Your assistant
+
+Click Blip and type. It works out whether you're asking for a reminder, a to-do, something
+to remember or help from Claude. Whatever it takes in, it shows you what it understood,
+with **Edit** and **Undo**.
+
+| Type | Blip |
+| --- | --- |
+| `remind me in 20 minutes to call Ravi` | Reminds you. Also `at 4`, `tomorrow at 10am`, `on Friday at 5`, `tonight` |
+| `remind me every weekday at 10:30am to post standup` | Repeats it (a time of day on chosen days, or every so many minutes or hours) |
+| `add: fix the login bug` | Adds a to-do. Ones saying *urgent* or *today* go first |
+| `done login` | Ticks off the to-do those words match (or `done 2`, its number) |
+| `what's pending?` / `what should I do next?` | Shows your list, or the one to start with |
+| `remember that the staging server is on port 8080` | Keeps the note. `forget about the staging server` deletes it |
+| `brief me` / `wrap up` | Today's briefing, or what you got done and a standup draft to copy |
+| `focus for 45 minutes on the report` | Times it. `stop focus` ends it |
+| `tell me when example.com is back up` | Watches, and tells you |
+| `when I say start work, open Notepad, brief me and focus for 25 minutes` | Offers a routine to save. Then type `start work` |
+| `summarize this` / `explain this error` / `make tasks from the copied email` | Works on the text you copied |
+| `look at my screen` | Lets you pick part of your screen to ask about |
+| anything else | Goes to [Claude chat](#chat-with-claude) |
+
+Start a message with `?` to send it straight to Claude.
+
+**How it understands you.** Common phrasings like those above are read on your PC, at once
+and free. If a request is clearly meant for Blip but isn't one it can read for certain
+(`remind me next week to renew the domain`), it asks Claude what you mean. Claude may ask
+you for a missing time, or tell you Blip can't do it, such as monthly repeats. Check the
+time on the card: for a vague one like *Monday morning*, Claude picks a time.
+
+**My stuff** (menu, or the link under the box) lists your to-dos, reminders, notes,
+watchers and routines, each with a way to finish or delete it.
+
+### Reminders
+
+A reminder card stays on your list until you choose **Done**, **In 10 min** or
+**Tomorrow**. If you close or ignore it, it comes back after a few minutes. Reminders
+survive restarts, and one that fell due while Blip was closed shows when it starts. A
+hidden Blip comes back for a reminder. Blip can only remind you while it's running.
+
+### Briefing and wrap-up
+
+The first time you're at your PC each day (from 5 AM), Blip shows what's due and where to
+start, if you have anything. From 6 PM it offers a wrap-up once, if you got something done:
+what you ticked off, focus time and the projects Claude Code finished work in (when
+[connected](#claude-code)), what carries over, and a standup draft you can copy. Both are
+made on your PC. Turn them off with **Morning briefing and wrap-up**.
+
+### Focus and good timing
+
+During focus time, Blip stops its antics and holds Claude Code's "done" messages. It still
+shows your reminders, anything you asked it to watch, and Claude needing you. When time's
+up it asks how it went.
+
+With **Wait while I'm busy or away** ticked (the default), Blip also waits while you're
+presenting, in a full-screen app or away (no key or mouse movement for 5 minutes, or a
+locked screen). Reminders and alerts appear when you're back, with small news gathered
+into one **Catch-up** card.
+
+### Watchers
+
+Blip can tell you when a website comes **up** or goes **down**, a file **appears** or
+**changes** (give its full path), or a program **closes** (such as `setup.exe`). It checks
+every minute while running, without using Claude, and gives up after 7 days. A site counts
+as down after two missed checks.
+
+### Routines
+
+Describe one with `when I say ...`. Blip shows **every step** and saves nothing until you
+press **Save**. A step can only open an app, file, folder, web page or mail link; show your
+briefing; start focus time; or say a line. A routine can't pass commands to what it opens,
+and Blip refuses scripts and installers. Opening a file or a shortcut still does whatever
+Windows does with it, so read the steps before you save.
+
+### Copied text and your screen
+
+**Help with copied text** (menu, or type it) summarizes, explains, translates, drafts a
+reply or finds your tasks in the text on your clipboard. Tasks are added only after you
+press **Add**. Up to 12,000 characters.
+
+**Ask about my screen** (menu, **Ctrl+Alt+S**, or `look at my screen`): drag a box, check
+the preview, type your question and press **Send**. Nothing is sent before that, and Blip
+doesn't save the picture. Esc cancels.
+
+### What's kept, and what's sent
+
+- Your reminders, to-dos, notes, watchers, routines and 30 days of finished things are in
+  `blip_data.json` in Blip's folder, as plain text. Git ignores it and updates leave it
+  alone. Don't keep passwords or other secrets there.
+- To understand a free-form request, Claude gets that message and the day and time.
+- A **chat** message also tells Claude your notes, open to-dos and coming reminders, so it
+  can answer from them. It can't change them.
+- Copied text and screen pictures are sent only when you ask. These one-off requests run
+  Claude with no tools and aren't saved as chats.
+- A website watcher visits the address you gave it.
 
 ## Out of your way
 
@@ -67,13 +167,13 @@ The right-click menu, in three groups:
 - **Mouse:** rest the pointer on Blip for about a second without clicking and it steps
   aside. Move onto it and click as usual, and it stays put.
 
-Blip only asks Windows **where** the typing cursor is, never what you type or what's in
-the window. Browsers, apps built on them (such as VS Code, Slack and the Claude app) and
+For this, Blip only asks Windows **where** the typing cursor is, never what you type or
+what's in the window. Browsers, apps built on them (such as VS Code, Slack and the Claude app) and
 classic Windows text boxes usually say. Some apps don't, and there Blip can't tell.
 
 ## Chat with Claude
 
-Click Blip, type a question or a task and press **Enter** (Shift+Enter adds a line, Esc
+Click Blip, type a question or a task for Claude and press **Enter** (Shift+Enter adds a line, Esc
 closes the box and keeps what you typed). Blip types on its laptop while Claude works, says
 what it's doing, and then shows **only Claude's latest reply** on its card, with:
 
@@ -222,7 +322,9 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
   fall back to built-in lines. These calls count against your Claude usage.
 - For these lines, the only things sent are the day and time and Blip's own recent lines (plus
   fixed instructions about what to write). Blip does not
-  read your screen or keyboard; it reads the clipboard only when you ask for a rewrite.
+  record your keyboard. It reads the clipboard only when you ask for a rewrite or for help
+  with copied text, and takes a picture of your screen only when you
+  [ask about it](#copied-text-and-your-screen).
   [Chat](#chat-with-claude) is different: it's a full Claude Code session, so it sends what
   you type, and Claude can read files in the task folder.
 - Blip uses `claude-sonnet-5-5` for its lines, rewrites and chat. Set the `BLIP_MODEL`
