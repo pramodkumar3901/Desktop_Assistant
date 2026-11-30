@@ -235,11 +235,12 @@ class PicturePreview(Window):
     """Exactly what would be sent, with a box for your question. Nothing leaves the
     PC until you press Send."""
 
-    def __init__(self, master, colors, fonts, png, on_send, on_close, area, scale):
+    def __init__(self, master, colors, fonts, png, on_send, on_close, area, scale,
+                 service):
         super().__init__(master, colors, fonts, "Blip · Ask about this picture", on_close)
         c = colors
         self.png, self.on_send = png, on_send
-        tk.Label(self.win, text="Only this picture and your question are sent to Claude, "
+        tk.Label(self.win, text=f"Only this picture and your question are sent to {service}, "
                                 "and only when you press Send.", font=fonts["small"],
                  bg=c["card"], fg=c["muted"], anchor="w").pack(fill="x", padx=12, pady=(10, 4))
         self.image = tk.PhotoImage(master=self.win,

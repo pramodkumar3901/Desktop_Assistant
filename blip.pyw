@@ -38,6 +38,7 @@ from tkinter import font as tkfont
 import blip_caret
 import blip_chat
 import blip_helper
+import blip_providers
 import blip_session
 import blip_skills
 
@@ -414,10 +415,8 @@ def parse_lines(text):
     return result
 
 
-def ask_claude(recent=()):
-    exe = find_claude()
-    if not exe:
-        raise RuntimeError("the 'claude' command was not found")
+def fetch_lines(recent=()):
+    """A fresh batch of the things Blip says."""
     wanted = "\n".join(f'- "{k}": {v}' for k, v in KINDS.items())
     reacts = "\n".join(f'- "{k}": {v}' for k, (v, _) in REACTIONS.items())
     avoid = ""
@@ -432,27 +431,7 @@ def ask_claude(recent=()):
         f"{avoid}"
         "Reply with only a JSON object mapping each key to an array of strings."
     )
-    proc = subprocess.run(
-        [exe, "-p", prompt,
-         "--system-prompt", SYSTEM_PROMPT,
-         "--model", blip_session.MODEL,
-         "--effort", "low",
-         # A bare text generator: no tools, plugins, hooks, CLAUDE.md or history.
-         "--safe-mode", "--tools", "", "--strict-mcp-config",
-         "--no-session-persistence",
-         "--output-format", "json"],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=120,
-        cwd=tempfile.gettempdir(), creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    try:
-        reply = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise RuntimeError(
-            f"claude exited {proc.returncode}: {(proc.stderr or proc.stdout)[:300]}")
-    if proc.returncode != 0 or reply.get("is_error"):
-        raise RuntimeError(f"claude failed: {str(reply.get('result'))[:300]}")
-    return parse_lines(reply.get("result", ""))
+    return parse_lines(blip_providers.current().ask(prompt, SYSTEM_PROMPT, timeout=150))
 
 
 def revision_input(text, current, feedback, earlier):
@@ -467,36 +446,16 @@ def revision_input(text, current, feedback, earlier):
     return "\n".join(parts)
 
 
-def rewrite_with_claude(text, instruction, current=None, feedback=None, earlier=()):
-    """Ask Claude to rewrite a draft, or to revise its rewrite after feedback. The draft
-    and the feedback go in on stdin, never on a command line."""
-    exe = find_claude()
-    if not exe:
-        raise RuntimeError("the 'claude' command was not found")
-    proc = subprocess.run(
-        [exe, "-p", f"Instruction: {instruction}\n" + (
-            "Revise your rewrite as the feedback on standard input asks. Where the "
-            "feedback and the instruction disagree, the feedback wins." if feedback
-            else "Rewrite the draft provided on standard input."),
-         "--system-prompt", EDITOR_PROMPT,
-         "--model", blip_session.MODEL,
-         "--effort", "low",
-         "--safe-mode", "--tools", "", "--strict-mcp-config",
-         "--no-session-persistence",
-         "--output-format", "json"],
-        input=revision_input(text, current, feedback, list(earlier)),
-        capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=180,
-        cwd=tempfile.gettempdir(), creationflags=subprocess.CREATE_NO_WINDOW,
-    )
-    try:
-        reply = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise RuntimeError(
-            f"claude exited {proc.returncode}: {(proc.stderr or proc.stdout)[:300]}")
-    if proc.returncode != 0 or reply.get("is_error"):
-        raise RuntimeError(f"claude failed: {str(reply.get('result'))[:300]}")
-    lines = str(reply.get("result") or "").strip().splitlines()
+def rewrite_text(text, instruction, current=None, feedback=None, earlier=()):
+    """Ask for a rewrite of a draft, or a revision after feedback. The draft and the
+    feedback go in apart from the instruction."""
+    answer = blip_providers.current().ask(
+        f"Instruction: {instruction}\n" + (
+            "Revise your rewrite as the feedback below asks. Where the feedback and the "
+            "instruction disagree, the feedback wins." if feedback
+            else "Rewrite the draft below."),
+        EDITOR_PROMPT, revision_input(text, current, feedback, list(earlier)), timeout=180)
+    lines = answer.strip().splitlines()
     if lines and lines[0].startswith("```"):
         lines = lines[1:]
     if lines and lines[-1].startswith("```"):
@@ -505,7 +464,7 @@ def rewrite_with_claude(text, instruction, current=None, feedback=None, earlier=
     for tag in ("draft", "current_rewrite"):
         result = result.removeprefix(f"<{tag}>").removesuffix(f"</{tag}>").strip()
     if not result:
-        raise RuntimeError("Claude returned an empty rewrite")
+        raise RuntimeError("the rewrite came back empty")
     return result
 
 
@@ -536,7 +495,7 @@ class Lines:
     All methods run on the Tk thread; only the Claude call runs on a worker.
     """
 
-    def __init__(self, fetch=ask_claude):
+    def __init__(self, fetch=fetch_lines):
         self.fetch = fetch
         self.recent = []
         try:
@@ -621,7 +580,7 @@ class Lines:
             line = self.stock[kind].pop(0)
             self.remember(line)
             return kind, line, None
-        return kind, None, RuntimeError(f"Claude wrote no {kind!r} lines")
+        return kind, None, RuntimeError(f"the reply had no {kind!r} lines")
 
 
 # --- Windows helpers ---------------------------------------------------------
@@ -1097,7 +1056,6 @@ CLAUDE_HELP = (
 
 class Blip(blip_helper.Assistant):
     FRAME_MS = 33
-    find_claude = staticmethod(find_claude)
 
     def __init__(self, root, lines, alerts=None, hotkeys=None, parent=None, task=None):
         self.root = root
@@ -1125,6 +1083,7 @@ class Blip(blip_helper.Assistant):
         self.chat_asks = []      # Claude's requests waiting for Allow or Deny
         self.chat_reply = ""     # Claude's last answer
         self.chat_ids = set()    # this chat's session ids, to skip their own alerts
+        self.brain_history = []  # a chat with a service that Blip keeps the history for
         self.card_owner = None   # which part of Blip the card on show belongs to
         self.bubble_shown_at_click = 0.0
         self.phone_until = 0.0
@@ -1248,6 +1207,10 @@ class Blip(blip_helper.Assistant):
             self.size_var.trace_add("write", lambda *_: self.resize(self.size_var.get()))
             self.hidden = False
             self.tray_events = queue.Queue()
+            blip_providers.set_models(settings.get("models"))
+            self.models = settings.get("models") or {}
+            blip_providers.use(settings.get("provider", blip_providers.DEFAULT))
+            self.brain_var = tk.StringVar(value=blip_providers.current().key)
             self.init_assistant(settings, log)
             self.library = blip_skills.Library([SKILLS_DIR, MY_SKILLS_DIR])
             self.library.refresh()
@@ -1334,7 +1297,12 @@ class Blip(blip_helper.Assistant):
         chat.add_command(label="Open in the Claude app", command=self.open_chat_in_claude)
         chat.add_command(label="New chat", command=self.new_chat)
         chat.add_command(label="Choose the folder for tasks…", command=self.choose_folder)
-        menu.add_cascade(label="Claude chat", menu=chat)
+        menu.add_cascade(label="Chat", menu=chat)
+        brains = submenu()
+        for key, brain in blip_providers.PROVIDERS.items():
+            brains.add_radiobutton(label=brain.label, value=key, variable=self.brain_var,
+                                   command=lambda k=key: self.pick_brain(k))
+        menu.add_cascade(label="AI service", menu=brains)
         drafts = submenu()
         for key, (label, _) in DRAFT_STYLES.items():
             drafts.add_command(label=label, command=lambda k=key: self.start_draft(k))
@@ -1377,6 +1345,44 @@ class Blip(blip_helper.Assistant):
         menu.add_checkbutton(label="Wait while I'm busy or away",
                              variable=self.good_timing)
         menu.add_command(label="Bye, Blip (quit)", command=self.quit)
+
+    # -- which AI service Blip thinks with
+
+    def pick_brain(self, key):
+        """Chosen from the menu. Anything but Claude is explained before the switch."""
+        now = blip_providers.current()
+        self.brain_var.set(now.key)  # it only moves once the switch happens
+        brain = blip_providers.PROVIDERS[key]
+        if brain is now:
+            return
+        if not brain.find():
+            self.say(f"I can't find {brain.label} on this PC.", seconds=10,
+                     tag="AI service", detail=brain.install, width=250)
+        elif not brain.caveat:
+            self.use_brain(key)
+        else:
+            self.say(f"Switch to {brain.label}? What I'd have sent to {now.label} goes "
+                     "to it instead: your chats, notes and to-dos, copied text and my "
+                     "lines. Chat can only answer there; tasks need Claude.",
+                     seconds=120, tag="AI service", detail=brain.caveat, width=250,
+                     buttons=[("Use it", lambda: self.use_brain(key)),
+                              ("Cancel", None)])
+
+    def use_brain(self, key):
+        if self.chat_turn or self.drafting or getattr(self, "job", None):
+            self.say("Let me finish what I'm doing, then switch.", seconds=6,
+                     tag="AI service")
+            return
+        brain = blip_providers.use(key)
+        self.brain_var.set(brain.key)
+        self.brain_history = []
+        self.chat_reply = ""
+        for items in self.lines.stock.values():
+            items.clear()  # lines written by the last one
+        self.save()
+        self.jump()
+        self.mood("excited", 2)
+        self.say(f"Now thinking with {brain.label}.", seconds=5, tag="AI service")
 
     def toggle_clones(self):
         self.save()
@@ -1544,6 +1550,8 @@ class Blip(blip_helper.Assistant):
                        "chat_started": self.chat_started,
                        "chat_folder": self.chat_dir,
                        "skills_off": sorted(self.skills_off),
+                       "provider": blip_providers.current().key,
+                       "models": self.models,
                        **self.assistant_settings()})
 
     def on_press(self, event):
@@ -1938,7 +1946,7 @@ class Blip(blip_helper.Assistant):
         self.next_antic = time.time() + random.uniform(*ANTIC_GAP)
         self.hush()
         links = [("My stuff", self.show_stuff), ("New chat", self.new_chat)]
-        if self.chat_started:
+        if self.chat_started and blip_providers.current().tasks:
             links.append(("Open in Claude", self.open_chat_in_claude))
 
         def closed(left):
@@ -1960,20 +1968,22 @@ class Blip(blip_helper.Assistant):
             self.ask_box.place(*at)
 
     def ask(self, message):
-        """Send a message to Claude. True if it went."""
+        """Send a chat message. True if it went."""
         if self.chat_turn:
             self.say("I'm still on your last one. Stop it, or wait a moment.", seconds=5,
                      tag="Claude", buttons=[("Stop", self.stop_chat)])
             return False
-        exe = find_claude()
+        brain = blip_providers.current()
+        exe = brain.find()
         if not exe:
-            self.say("I can't find the claude command. Install Claude Code and sign in.",
-                     seconds=9, tag="Claude")
+            self.say(f"I can't find the {brain.program} command.", seconds=9,
+                     tag=brain.label, detail=brain.install)
             return False
-        if not self.chat_session:
+        if brain.tasks and not self.chat_session:
             self.chat_session, self.chat_started = str(uuid.uuid4()), False
             self.save()
-        self.chat_ids.add(self.chat_session)
+        if brain.tasks:
+            self.chat_ids.add(self.chat_session)
         self.chat_message = message
         self.start_turn(exe)
         return True
@@ -1982,9 +1992,15 @@ class Blip(blip_helper.Assistant):
         self.close_details()
         self.chat_asks = []
         self.chat_progress = "Thinking…"
-        self.chat_turn = blip_session.Turn(
-            exe, self.chat_message, self.chat_session, self.chat_started,
-            self.chat_folder(), self.chat_events, log, self.chat_extra())
+        brain = blip_providers.current()
+        if brain.tasks:  # Claude: a saved session that can do things, asking first
+            self.chat_turn = blip_session.Turn(
+                exe, self.chat_message, self.chat_session, self.chat_started,
+                self.chat_folder(), self.chat_events, log, self.chat_extra())
+        else:
+            self.chat_turn = blip_providers.AnswerTurn(
+                brain, self.chat_message, self.brain_history, self.chat_events, log,
+                self.chat_extra())
         if self.act is None:
             self.act, self.act_start = "wait", time.time()
         self.show_chat_status()
@@ -1994,7 +2010,8 @@ class Blip(blip_helper.Assistant):
         if self.chat_asks:
             self.show_request()
         elif self.chat_turn:
-            self.say(self.chat_progress, seconds=3600, tag="Claude · working",
+            self.say(self.chat_progress, seconds=3600,
+                     tag=f"{blip_providers.current().label} · working",
                      buttons=[("Stop", self.stop_chat)], owner="chat")
 
     def show_request(self):
@@ -2109,7 +2126,7 @@ class Blip(blip_helper.Assistant):
         self.next_antic = time.time() + random.uniform(*ANTIC_GAP)
         self.phone_until = self.wave_until = 0.0
         if kind == "error":
-            exe = find_claude()
+            exe = find_claude() if isinstance(turn, blip_session.Turn) else None
             if exe and turn.resume and blip_session.NO_CONVERSATION in value:
                 # The saved chat is gone (deleted, or never got going): start afresh.
                 self.chat_session, self.chat_started = str(uuid.uuid4()), False
@@ -2125,12 +2142,13 @@ class Blip(blip_helper.Assistant):
             log.warning("chat with Claude failed: %s", value)
             self.ask_draft = self.ask_draft or self.chat_message
             self.mood("sad", 5)
-            self.say("Claude didn't answer. Your message is still in the box.",
-                     seconds=20, tag="Claude", detail=" ".join(value.split())[:160],
+            brain = blip_providers.current()
+            self.say(f"{brain.label} didn't answer. Your message is still in the box.",
+                     seconds=20, tag=brain.label, detail=" ".join(value.split())[:160],
                      buttons=[("Try again", self.open_ask)], width=250)
         elif kind == "stopped":
             self.ask_draft = self.ask_draft or self.chat_message
-            self.say("Stopped.", seconds=4, tag="Claude")
+            self.say("Stopped.", seconds=4, tag=blip_providers.current().label)
         else:
             self.chat_reply = value
             self.jump()
@@ -2143,25 +2161,37 @@ class Blip(blip_helper.Assistant):
             self.show_chat_status()
             return
         if not self.chat_reply:
-            self.say("No reply yet. Click me and ask something.", seconds=5, tag="Claude")
+            self.say("No reply yet. Click me and ask something.", seconds=5,
+                     tag=blip_providers.current().label)
             return
         text = blip_session.plain(self.chat_reply)
         lines = text.splitlines()
         cut = len(text) > CHAT_CARD_CHARS or len(lines) > CHAT_CARD_LINES
         if cut:
             text = "\n".join(lines[:CHAT_CARD_LINES])[:CHAT_CARD_CHARS].rstrip() + "…"
+        brain = blip_providers.current()
+        buttons = [("Reply", self.open_ask), ("Copy", self.copy_reply)]
+        more = ""
+        if brain.tasks:
+            buttons.insert(1, ("Open in Claude", self.open_chat_in_claude))
+            more = " · more in the app" if cut else ""
+        elif cut:  # no app to carry on in: offer the whole reply here
+            buttons.insert(1, ("See all",
+                               lambda: self.open_text(brain.label, self.chat_reply)))
         self.say(text, seconds=min(150.0, max(25.0, len(text) * 0.15)),
-                 tag="Claude" + (" · more in the app" if cut else ""),
-                 buttons=[("Reply", self.open_ask),
-                          ("Open in Claude", self.open_chat_in_claude),
-                          ("Copy", self.copy_reply)],
+                 tag=brain.label + more, buttons=buttons,
                  width=250, owner="reply")
 
     def copy_reply(self):
         self.put_on_clipboard(self.chat_reply)
-        self.say("Copied the whole reply.", seconds=3, tag="Claude")
+        self.say("Copied the whole reply.", seconds=3,
+                 tag=blip_providers.current().label)
 
     def open_chat_in_claude(self):
+        if not blip_providers.current().tasks:
+            self.say("Only a chat with Claude can open in the Claude app.", seconds=6,
+                     tag="Chat")
+            return
         exe = find_claude()
         if not exe or not self.chat_started:
             self.say("There's no chat to open yet. Ask me something first.", seconds=6,
@@ -2201,12 +2231,14 @@ class Blip(blip_helper.Assistant):
         if self.act == "wait" and not self.lines.waiting and not self.drafting:
             self.act = None
         self.chat_session, self.chat_started, self.chat_reply = "", False, ""
+        self.brain_history = []
         self.save()
         reopen = self.ask_box is not None
         if reopen:
             self.ask_box.close()
-        self.say("Fresh start. The old chat is still in Claude's history.", seconds=5,
-                 tag="Claude")
+        brain = blip_providers.current()
+        self.say("Fresh start. The old chat is still in Claude's history." if brain.tasks
+                 else "Fresh start.", seconds=5, tag=brain.label)
         if reopen:
             self.open_ask()
 
@@ -2270,7 +2302,7 @@ class Blip(blip_helper.Assistant):
 
         def work():
             try:
-                result = rewrite_with_claude(text, instruction, **options)
+                result = rewrite_text(text, instruction, **options)
                 self.draft_results.put((result, None, text, feedback))
             except Exception as error:
                 log.exception("draft rewrite failed")
@@ -2305,11 +2337,11 @@ class Blip(blip_helper.Assistant):
                 if chat:
                     chat.render()
             if chat and feedback:
-                chat.add("note", "I couldn't reach Claude. Your feedback is back in the "
-                                 "box, so you can send it again.")
+                chat.add("note", "I couldn't get an answer. Your feedback is back in "
+                                 "the box, so you can send it again.")
                 chat.give_back(feedback)
                 return
-            self.say("I couldn't reach Claude for that rewrite. Your clipboard is "
+            self.say("I couldn't get that rewrite. Your clipboard is "
                      "unchanged. Details are in blip.log.", seconds=9, tag="Draft helper",
                      accent=DRAFT_ACCENT)
             return
@@ -4794,7 +4826,7 @@ class Blip(blip_helper.Assistant):
                 self.act = None
             if error:
                 self.mood("sad", 6)
-                self.say("My brain (Claude) didn't answer just now. "
+                self.say(f"My brain ({blip_providers.current().label}) didn't answer. "
                          "Details are in blip.log.", seconds=8)
             else:
                 self.mood("happy", 1.2)

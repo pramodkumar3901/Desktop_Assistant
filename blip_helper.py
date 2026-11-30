@@ -14,6 +14,7 @@ from pathlib import Path
 import blip_assist
 import blip_brain
 import blip_panels
+import blip_providers
 import blip_session
 import blip_windows
 
@@ -95,7 +96,7 @@ class Assistant:
             return self.ask(command["message"])
         if command["action"] == "unclear":
             return self.start_job("understand", message, "Working out what you mean\u2026",
-                                  lambda exe: blip_assist.interpret(exe, message))
+                                  lambda brain: blip_assist.interpret(brain, message))
         self.run_command(command, message)
         return True
 
@@ -626,19 +627,19 @@ class Assistant:
     # -- asking Claude one thing
 
     def start_job(self, kind, context, waiting, work):
-        """Run `work(claude)` away from the window. True if it started."""
+        """Run `work(brain)` away from the window. True if it started."""
         if self.job:
             self.card("I'm still on your last one. One moment.", seconds=4)
             return False
-        exe = self.find_claude()
-        if not exe:
-            self.card("I can't find the claude command. Install Claude Code and sign in.")
+        brain = blip_providers.current()
+        if not brain.find():
+            self.card(f"I can't find the {brain.program} command.", detail=brain.install)
             return False
         self.job = kind
 
         def run():
             try:
-                self.jobs.put((kind, context, work(exe), None))
+                self.jobs.put((kind, context, work(brain), None))
             except Exception as error:
                 self.assist_log.warning("%s failed", kind, exc_info=True)
                 self.jobs.put((kind, context, None, error))
@@ -668,7 +669,8 @@ class Assistant:
                 self.card("I couldn't work that out just now. Nothing was changed.",
                           buttons=[("Try again", again)], seconds=30)
             else:
-                self.card("Claude didn't answer. Details are in blip.log.", seconds=10)
+                self.card(f"{blip_providers.current().label} didn't answer. Details are "
+                          "in blip.log.", seconds=10)
         elif kind == "understand":
             if result["action"] == "chat":
                 if not self.ask(result["message"]):
@@ -723,8 +725,8 @@ class Assistant:
             return
         title = blip_assist.CLIP_JOBS[kind][0]
 
-        def work(exe):
-            answer = blip_assist.copied_text_job(exe, kind, text, language)
+        def work(brain):
+            answer = blip_assist.copied_text_job(brain, kind, text, language)
             return blip_assist.parse_tasks(answer) if kind == "tasks" else answer
         self.start_job("tasks" if kind == "tasks" else "clipboard", title,
                        "Reading what you copied\u2026", work)
@@ -747,6 +749,11 @@ class Assistant:
 
     def start_screen(self):
         if self.assistant_window_open() or self.hidden or self.door:
+            return
+        brain = blip_providers.current()
+        if not brain.pictures:
+            self.card(f"I can't send pictures to {brain.label}. Switch the AI service to "
+                      "Claude or ChatGPT for this.", tag="AI service")
             return
         if self.ask_box:
             self.ask_box.close()
@@ -775,7 +782,7 @@ class Assistant:
                 self.preview = None
             self.preview = blip_panels.PicturePreview(
                 self.root, colors, fonts, picture, self.send_picture, closed,
-                self.area(), self.ui)
+                self.area(), self.ui, blip_providers.current().label)
             self.preview.focus()
             self.preview.entry.focus_force()
         self.root.after(250, grab)
@@ -783,7 +790,7 @@ class Assistant:
     def send_picture(self, picture, question):
         return self.start_job(
             "screen", "About your screen", "Looking at your picture\u2026",
-            lambda exe: blip_assist.ask_about_picture(exe, picture, question))
+            lambda brain: blip_assist.ask_about_picture(brain, picture, question))
 
     # -- every frame
 
