@@ -19,7 +19,7 @@ door that opens in a bottom corner of the screen. Right-click Blip and choose **
 | `pythonw blip_control.pyw start` | Opens Blip (does nothing if it's already running) |
 | `pythonw blip_control.pyw stop` | Closes Blip |
 | `pythonw blip_control.pyw restart` | Closes and reopens it, back on the main screen |
-| `pythonw blip_control.pyw reset` | Forgets the accessory, size and Quiet mode, then restarts |
+| `pythonw blip_control.pyw reset` | Forgets the size and Quiet mode, then restarts |
 
 For one-click shortcuts, make a Windows shortcut to each command (right-click in the
 folder → New → Shortcut, and paste the command with the full path to `blip_control.pyw`).
@@ -48,10 +48,11 @@ The right-click menu, in three groups:
 | --- | --- |
 | **Ask Claude…** | The same box as clicking Blip |
 | **Claude chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks |
-| **Rewrite copied text** | Improve it, Make it shorter, More professional, Friendlier, Fix grammar only, Undo last rewrite |
-| **Talk to me** | Encourage me, Say something funny, Check in on me, Humour, Do something random, Moonwalk for me, Take a corner break |
-| **Claude Code** | Connected to Claude Code, Show alerts, A mini Blip for each extra session, What can you do?, Send a test alert |
-| **Look** | Accessory (Rotate, Nothing, Laptop, Phone, Music player, Coffee mug) and Size (Tiny, the default; Medium; Large) |
+| **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
+| **Say something** | A line of encouragement, a joke or a check-in |
+| **Skills** | Moonwalk, Take a corner break, your skills, Turn skills on or off, Open my skills folder |
+| **Claude Code** | Connected to Claude Code, Show alerts, A mini Blip for each extra session, Help and test alert |
+| **Look** | Size (Tiny, the default; Medium; Large) |
 | **Updates** | The version, Update automatically, Check for updates now |
 | **Quiet mode** | No random antics |
 | **Bye, Blip (quit)** | Walks out through a door and closes Blip |
@@ -100,7 +101,8 @@ folder and anything your Claude Code settings already allow run without asking.
 uses that folder's own settings, hooks and `CLAUDE.md` without showing its usual "do you
 trust this folder?" question, so only choose folders you trust.
 
-The chat uses your usual Claude Code model and setup, and counts against your Claude usage.
+The chat uses your usual Claude Code setup, with [Blip's model](#about-the-lines), and counts
+against your Claude usage. A message you send from the Claude app uses the model chosen there.
 
 ## Draft helper
 
@@ -108,7 +110,8 @@ Improve any text without pasting it into a chat:
 
 1. Copy your draft (Ctrl+C) from anywhere.
 2. Press **Ctrl+Alt+I**, or right-click Blip → **Rewrite copied text** and pick a style:
-   Improve it, Make it shorter, More professional, Friendlier, or Fix grammar only.
+   Improve it or Fix grammar only. For anything else, such as shorter or friendlier, use
+   **Chat** (below).
 3. Blip types on its laptop for a few seconds, then puts the rewrite on your clipboard.
    Press Ctrl+V to paste.
 
@@ -128,8 +131,7 @@ request. Drafts up to 12,000 characters.
 
 ## Accessories
 
-Blip holds one accessory at a time (right-click → **Accessory**). By default it
-**rotates**: every few minutes it hops and swaps to a different one.
+Blip holds one accessory at a time. Every few minutes it hops and swaps to a different one.
 
 - **Laptop:** open on the floor beside Blip, which leans over and types; tucked shut
   under its arm while walking.
@@ -139,8 +141,7 @@ Blip holds one accessory at a time (right-click → **Accessory**). By default i
 
 While walking, Blip carries it out ahead in its leading hand and swings the other arm.
 It also picks one up when it fits the moment: the laptop while it's working on something,
-the phone when Claude Code needs you, the music player while it dances. Your choice is
-remembered in `blip_settings.json`.
+the phone when Claude Code needs you, the music player while it dances.
 
 **Faces:** normal, happy, love, excited, wink, smug, curious, thinking, surprised,
 worried, sad, crying, angry, dizzy, sleeping and loading.
@@ -151,15 +152,14 @@ Every 25–70 seconds it does something on its own:
 - **Glitches**, then apologizes for what it hallucinated
 - **Naps** because it's "rate limited"
 - **Dances**
-- **Installs a pointless update** (with a progress bar)
 - **Loads** with spinning eyes
 - **Rides a skateboard** across the screen
 - **Takes a corner break**: strolls to a bottom corner, sits with its back against the
   screen's edge and dozes (Zzz, wakes if your mouse comes near) or thinks, then gets up
-  (also in **Talk to me → Take a corner break**)
-- **Moonwalks**: faces one way and glides the other, up on its toes (also in **Talk to me → Moonwalk for me**)
+  (also in **Skills → Take a corner break**)
+- **Moonwalks**: faces one way and glides the other, up on its toes (also in **Skills → Moonwalk**)
 - **Pulls a face** (heart eyes, a wink, a scowl, tears...) and sometimes explains it
-- **Offers help nobody asked for**: "It looks like you're...", with
+- Now and then, **offers help nobody asked for**: "It looks like you're...", with
   **Yes please!** and **No thanks** buttons
 
 Tick **Quiet mode** in the right-click menu to stop the random antics.
@@ -211,22 +211,22 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 
 - Claude writes them, through `claude -p` with tools and customizations turned off.
 - One call fetches 4 lines of each kind, plus 3 for each reaction (after a moonwalk, a
-  parachute landing, waking up, walking in through the door...), in about 30–40 seconds.
+  parachute landing, waking up, walking in through the door...), in about 20–60 seconds.
   Until they arrive, reactions use built-in lines.
-- **Humour** (right-click → **Talk to me → Humour**): **Mixed** (the default), which picks
-  a style at random for each line and sometimes blends two, or just one of Gentle, Nerdy,
-  Absurd, Dry or Punny. Changing it fetches a fresh batch and tells you a joke in the new style.
+- **Humour** is mixed: each line gets a style at random (gentle, nerdy, absurd, dry or
+  punny), now and then two blended.
 - Blip remembers the last 60 things it said (`blip_recent.json`) and asks Claude not to
   repeat them or reuse their jokes, and drops any line that does.
 - A call happens at startup and when you ask for a line that has run out.
   Random antics only trigger one at most every 10 minutes; in between they
   fall back to built-in lines. These calls count against your Claude usage.
-- For these lines, the only things sent are the day and time, the humour style and Blip's own recent lines. Blip does not
+- For these lines, the only things sent are the day and time and Blip's own recent lines (plus
+  fixed instructions about what to write). Blip does not
   read your screen or keyboard; it reads the clipboard only when you ask for a rewrite.
   [Chat](#chat-with-claude) is different: it's a full Claude Code session, so it sends what
   you type, and Claude can read files in the task folder.
-- The model for lines and rewrites is `claude-opus-5-5`. Set the `BLIP_MODEL` environment variable to
-  use another one.
+- Blip uses `claude-sonnet-5-5` for its lines, rewrites and chat. Set the `BLIP_MODEL`
+  environment variable to use another one.
 - If a call fails, Blip says so and writes the reason to `blip.log`.
 
 ## Claude Code
@@ -252,8 +252,9 @@ through a door at the nearer corner. Right-click a clone to send it home early. 
 with **Claude Code → A mini Blip for each extra session**; Blip then reports every
 session itself.
 
-The same menu has **Show alerts** (mute without disconnecting), **What can you do with
-Claude Code?** and **Send a test alert**.
+The same menu has **Show alerts** (mute without disconnecting) and **Help and test
+alert**, which explains what Blip does with Claude Code and has a **Send a test alert**
+button.
 
 How it works:
 

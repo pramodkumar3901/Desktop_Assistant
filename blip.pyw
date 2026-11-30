@@ -2,7 +2,7 @@
 
 A little 3D robot with a screen for a face and big glowing eyes, in the spirit of the animated office
 assistants of the 90s, updated for the age of AI: it thinks out loud, glitches,
-naps when rate limited, installs pointless updates and offers help nobody asked for.
+naps when rate limited and now and then offers help nobody asked for.
 
 Standard library only. Lines come from the Claude Code CLI (`claude -p`),
 so it uses your existing Claude login and needs no API key.
@@ -40,7 +40,6 @@ import blip_chat
 import blip_session
 import blip_skills
 
-MODEL = os.environ.get("BLIP_MODEL", "claude-opus-5-5")
 LINES_PER_KIND = 4
 REACTION_LINES = 3       # per reaction (after a moonwalk, a landing...): heard less often
 RECENT_FILE = Path(__file__).with_name("blip_recent.json")  # lines said lately, not to repeat
@@ -58,7 +57,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -87,32 +86,25 @@ KINDS = {
     "thought": "a random thought Blip says out loud about being a small AI (tokens, "
                "context windows, training data, prompts) that non-experts still find funny",
     "glitch": "an apology right after Blip briefly glitched or hallucinated something absurd",
-    "update": "the announcement after Blip finished installing a pointless update to itself",
 }
 
-# Humour styles for everything Claude writes. Every style stays kind: never mean.
+# The humour styles Claude mixes. Every style stays kind: never mean.
 HUMOURS = [
-    ("gentle", "Gentle", "warm, wholesome and lightly silly"),
-    ("nerdy", "Nerdy", "geeky jokes about code, computers, maths and AI that non-experts "
-                       "still get"),
-    ("absurd", "Absurd", "surreal, absurd and delightfully nonsensical"),
-    ("dry", "Dry", "deadpan, understated and wry"),
-    ("punny", "Punny", "puns and wordplay, groan-worthy on purpose"),
-    ("mixed", "Mixed (a bit of everything)", None),
+    ("gentle", "warm, wholesome and lightly silly"),
+    ("nerdy", "geeky jokes about code, computers, maths and AI that non-experts still get"),
+    ("absurd", "surreal, absurd and delightfully nonsensical"),
+    ("dry", "deadpan, understated and wry"),
+    ("punny", "puns and wordplay, groan-worthy on purpose"),
 ]
-DEFAULT_HUMOUR = "mixed"
 
 
-def humour_brief(key):
-    """How to tell Claude the humour style; Mixed picks styles at random per line."""
-    styles = [(k, d) for k, _, d in HUMOURS if d]
-    chosen = dict(styles).get(key)
-    if chosen:
-        return f"Humour style: {chosen}."
-    random.shuffle(styles)
+def humour_brief():
+    """How to tell Claude the humour: styles picked at random per line."""
+    styles = random.sample(HUMOURS, len(HUMOURS))
     listed = "; ".join(f"{k} ({d})" for k, d in styles)
     return ("Humour style: a random mix. For each line pick one of these styles at random, "
             f"so the set varies a lot, and now and then blend two: {listed}.")
+
 
 SYSTEM_PROMPT = (
     "You are Blip, a tiny, cheerful and extremely eager AI robot with a screen "
@@ -134,9 +126,6 @@ FALLBACK = {
     "glitch": ["Sorry. For a second I was certain I was a toaster.",
                "Ignore that. I hallucinated a very confident penguin.",
                "Small glitch. Everything is fine. I am fine. Beep."],
-    "update": ["Update complete. I now know 2 percent more about spoons.",
-               "Installed version 0.0.0.1. Changes: none. Vibes: improved.",
-               "Update done. Please restart the universe to finish installing."],
     "suggest": ["It looks like you're using a computer. Would you like help with that?",
                 "It looks like you're blinking. Want me to count them for you?",
                 "It looks like you're moving the mouse. Shall I narrate it?"],
@@ -175,8 +164,8 @@ SKIP_AIR = 0.28          # share of a turn, each side of the rope's low point, s
 
 # name, weight, seconds (skipping has no weight: skills/skipping.json says how often)
 ANTICS = [("think", 3.0, 3.0), ("glitch", 1.5, 1.4), ("nap", 1.0, 10.0),
-          ("dance", 1.5, 4.5), ("update", 1.0, 6.5), ("spin", 1.0, 3.0),
-          ("suggest", 1.8, 0.0), ("skate", 1.5, 6.0), ("emote", 2.5, 3.0),
+          ("dance", 1.5, 4.5), ("spin", 1.0, 3.0),
+          ("suggest", 0.2, 0.0), ("skate", 1.5, 6.0), ("emote", 2.5, 3.0),
           ("moonwalk", 1.2, 5.5), ("lean", 1.6, 0.0), ("skip", 0.0, SKIP_TURN * 10)]
 LEAN_DONE = ["Corner break over. Back to being helpful!",
              "That wall is surprisingly comfy.",
@@ -227,9 +216,6 @@ DOOR_GLOW_DEEP = "#3fd2e6"
 ARRIVED = ["Hi! I'm here. What did I miss?", "Ta-da! Reporting for duty.",
            "Knock knock. It's me, Blip."]
 
-ACCESSORIES = [("rotate", "Rotate (surprise me)"), ("none", "Nothing"),
-               ("laptop", "Laptop"), ("phone", "Phone"), ("music", "Music player"),
-               ("coffee", "Coffee mug")]
 ROTATE_POOL = ("laptop", "phone", "music", "coffee")
 SIZES = [("half", "Tiny (half size, default)"), ("medium", "Medium (three quarters)"),
          ("normal", "Large (full size)")]
@@ -251,11 +237,6 @@ PHONE_SECONDS = 25  # how long Blip holds up its phone after a Claude Code alert
 DRAFT_STYLES = {
     "improve": ("Improve it", "Improve clarity, flow and tone while keeping the meaning "
                               "and roughly the same length."),
-    "shorter": ("Make it shorter", "Make it noticeably shorter and tighter while keeping "
-                                   "every key point."),
-    "professional": ("More professional", "Make it polished and professional, suitable "
-                                          "for work."),
-    "friendly": ("Friendlier", "Make it warmer and friendlier while staying clear."),
     "grammar": ("Fix grammar only", "Fix spelling, grammar and punctuation only. Change "
                                     "nothing else."),
 }
@@ -285,7 +266,7 @@ EDITOR_PROMPT = (
 FEEDBACK_KEEP = 10       # how much earlier feedback goes along with a new request
 # The small header on each speech card.
 KIND_TAGS = {"encourage": "For you", "funny": "Joke", "checkin": "Check-in",
-             "thought": "Thought", "glitch": "Oops", "update": "Update", "help": "Help",
+             "thought": "Thought", "glitch": "Oops", "help": "Help",
              "declined": "Blip", "suggest": "Suggestion"}
 SKATE_DONE = ["Did you see that? Tell me you saw that.",
               "Skateboarding: 1. Gravity: 0.",
@@ -431,7 +412,7 @@ def parse_lines(text):
     return result
 
 
-def ask_claude(humour=DEFAULT_HUMOUR, recent=()):
+def ask_claude(recent=()):
     exe = find_claude()
     if not exe:
         raise RuntimeError("the 'claude' command was not found")
@@ -443,16 +424,16 @@ def ask_claude(humour=DEFAULT_HUMOUR, recent=()):
         avoid = ("\nBlip said these lately. Don't repeat them or reuse their jokes; "
                  f"find new angles:\n{said}\n")
     prompt = (
-        f"It is {time.strftime('%A, %H:%M')} for the person. {humour_brief(humour)}\n"
-        f"Write {LINES_PER_KIND} different lines for each of these keys:\n{wanted}\n"
-        f"And {REACTION_LINES} different lines for each of these reactions:\n{reacts}\n"
+        f"It is {time.strftime('%A, %H:%M')} for the person. {humour_brief()}\n"
+        f"Write exactly {LINES_PER_KIND} different lines for each of these keys:\n{wanted}\n"
+        f"And exactly {REACTION_LINES} different lines for each of these reactions:\n{reacts}\n"
         f"{avoid}"
         "Reply with only a JSON object mapping each key to an array of strings."
     )
     proc = subprocess.run(
         [exe, "-p", prompt,
          "--system-prompt", SYSTEM_PROMPT,
-         "--model", MODEL,
+         "--model", blip_session.MODEL,
          "--effort", "low",
          # A bare text generator: no tools, plugins, hooks, CLAUDE.md or history.
          "--safe-mode", "--tools", "", "--strict-mcp-config",
@@ -496,7 +477,7 @@ def rewrite_with_claude(text, instruction, current=None, feedback=None, earlier=
             "feedback and the instruction disagree, the feedback wins." if feedback
             else "Rewrite the draft provided on standard input."),
          "--system-prompt", EDITOR_PROMPT,
-         "--model", MODEL,
+         "--model", blip_session.MODEL,
          "--effort", "low",
          "--safe-mode", "--tools", "", "--strict-mcp-config",
          "--no-session-persistence",
@@ -555,7 +536,6 @@ class Lines:
 
     def __init__(self, fetch=ask_claude):
         self.fetch = fetch
-        self.humour = DEFAULT_HUMOUR
         self.recent = []
         try:
             self.recent = list(json.loads(RECENT_FILE.read_text(encoding="utf-8")))[-RECENT_KEEP:]
@@ -604,13 +584,6 @@ class Lines:
         except OSError:
             pass
 
-    def restyle(self, humour):
-        """A new humour style: drop the old lines and fetch new ones."""
-        self.humour = humour
-        for items in self.stock.values():
-            items.clear()
-        self.failed_at = -RETRY_AFTER
-
     def refill(self):
         if self.busy:
             return
@@ -620,7 +593,7 @@ class Lines:
 
     def _work(self):
         try:
-            self.results.put((self.fetch(self.humour, list(self.recent)), None))
+            self.results.put((self.fetch(list(self.recent)), None))
         except Exception as error:  # anything wrong must reach the bubble and log
             log.exception("could not get lines from Claude")
             self.results.put((None, error))
@@ -1256,18 +1229,12 @@ class Blip:
 
         if parent is None:
             settings = load_settings()
-            names = [key for key, _ in ACCESSORIES]
-            self.accessory = settings.get("accessory", "rotate")
-            if self.accessory not in names:  # e.g. a hat from an older version
-                self.accessory = "rotate"
             self.rotation = random.choice(ROTATE_POOL)
             self.next_swap = time.time() + random.uniform(*ROTATE_EVERY)
             self.quiet = tk.BooleanVar(value=bool(settings.get("quiet", False)))
-            self.wear = tk.StringVar(value=self.accessory)
             self.claude_alerts = tk.BooleanVar(value=bool(settings.get("claude_alerts", True)))
             self.quiet.trace_add("write", lambda *_: self.save())
             self.claude_alerts.trace_add("write", lambda *_: self.save())
-            self.wear.trace_add("write", lambda *_: self.put_on(self.wear.get()))
             # Feature flag: a small clone for each extra Claude Code session at once.
             self.clones_on = tk.BooleanVar(value=bool(settings.get("session_clones", True)))
             self.clones_on.trace_add("write", lambda *_: self.toggle_clones())
@@ -1278,10 +1245,6 @@ class Blip:
             self.size_var.trace_add("write", lambda *_: self.resize(self.size_var.get()))
             self.hidden = False
             self.tray_events = queue.Queue()
-            humour = settings.get("humour", DEFAULT_HUMOUR)
-            self.lines.humour = humour if humour in {k for k, _, _ in HUMOURS} else DEFAULT_HUMOUR
-            self.humour_var = tk.StringVar(value=self.lines.humour)
-            self.humour_var.trace_add("write", lambda *_: self.set_humour())
             self.library = blip_skills.Library([SKILLS_DIR, MY_SKILLS_DIR])
             self.library.refresh()
             self.log_skill_problems()
@@ -1315,11 +1278,10 @@ class Blip:
                 log.exception("could not add the tray icon")
             self.save()
         else:  # a clone: works on one Claude Code session, then merges back
-            self.accessory = self.rotation = "laptop"
+            self.rotation = "laptop"
             self.next_swap = float("inf")
             self.next_antic = float("inf")
             self.quiet = tk.BooleanVar(value=True)
-            self.wear = tk.StringVar(value="laptop")
             self.claude_alerts = parent.claude_alerts
             self.connected = parent.connected
             self.syncing = False
@@ -1376,19 +1338,7 @@ class Blip:
         drafts.add_command(label=f"Tip: copy text, then press {DRAFT_HOTKEY_LABEL}",
                            state="disabled")
         menu.add_cascade(label="Rewrite copied text", menu=drafts)
-        talk = submenu()
-        talk.add_command(label="Encourage me", command=lambda: self.speak("encourage"))
-        talk.add_command(label="Say something funny", command=lambda: self.speak("funny"))
-        talk.add_command(label="Check in on me", command=lambda: self.speak("checkin"))
-        humour = tk.Menu(talk, tearoff=0, font=font)
-        for key, label, _ in HUMOURS:
-            humour.add_radiobutton(label=label, value=key, variable=self.humour_var)
-        talk.add_cascade(label="Humour", menu=humour)
-        talk.add_separator()
-        talk.add_command(label="Do something random", command=self.start_antic)
-        talk.add_command(label="Moonwalk for me", command=lambda: self.start_act("moonwalk"))
-        talk.add_command(label="Take a corner break", command=lambda: self.start_act("lean"))
-        menu.add_cascade(label="Talk to me", menu=talk)
+        menu.add_command(label="Say something", command=self.say_something)
         skills = submenu()
         skills.configure(postcommand=lambda m=skills: self.fill_skills(m))
         self.fill_skills(skills)
@@ -1401,17 +1351,11 @@ class Blip:
         claude.add_checkbutton(label="A mini Blip for each extra session",
                                variable=self.clones_on)
         claude.add_separator()
-        claude.add_command(label="What can you do with Claude Code?",
-                           command=self.explain_claude)
-        claude.add_command(label="Send a test alert", command=self.test_alert)
+        claude.add_command(label="Help and test alert", command=self.explain_claude)
         menu.add_cascade(label="Claude Code", menu=claude)
         menu.add_separator()
         # 3. Blip itself
         look = submenu()
-        look.add_command(label="Accessory", state="disabled", font=heading)
-        for key, label in ACCESSORIES:
-            look.add_radiobutton(label=label, value=key, variable=self.wear)
-        look.add_separator()
         look.add_command(label="Size", state="disabled", font=heading)
         for key, label in SIZES:
             look.add_radiobutton(label=label, value=key, variable=self.size_var)
@@ -1582,22 +1526,14 @@ class Blip:
         self.open_ask()
 
     def save(self):
-        save_settings({"accessory": self.accessory, "quiet": self.quiet.get(),
+        save_settings({"quiet": self.quiet.get(),
                        "claude_alerts": self.claude_alerts.get(), "size": self.size,
                        "session_clones": self.clones_on.get(),
                        "auto_update": self.auto_update.get(),
-                       "humour": self.lines.humour,
                        "chat_session": self.chat_session,
                        "chat_started": self.chat_started,
                        "chat_folder": self.chat_dir,
                        "skills_off": sorted(self.skills_off)})
-
-    def put_on(self, accessory):
-        self.accessory = accessory
-        self.save()
-        if accessory != "none" and self.act is None:
-            self.jump()
-            self.mood("excited", 2.5)
 
     def on_press(self, event):
         if self.door:
@@ -1788,6 +1724,10 @@ class Blip:
 
     # -- speech
 
+    def say_something(self):
+        """A line you asked for: encouragement, a joke or a check-in."""
+        self.speak(random.choice(("encourage", "funny", "checkin")))
+
     def speak(self, kind):
         """Say a line the person asked for, thinking visibly while Claude writes it."""
         line = self.lines.take(kind)
@@ -1802,12 +1742,6 @@ class Blip:
         """A reaction: Claude's if one is ready, else a built-in one."""
         self.say(self.lines.take(kind, wait=False) or random.choice(REACTIONS[kind][1]),
                  **options)
-
-    def set_humour(self):
-        humour = self.humour_var.get()
-        self.lines.restyle(humour)
-        self.save()
-        self.speak("funny")  # a taste of the new style
 
     def say_kind(self, kind):
         """Say a line nobody asked for: Claude's if one is ready, else a canned one."""
@@ -2828,6 +2762,9 @@ class Blip:
         menu.delete(0, "end")
         if self.parent:
             return
+        menu.add_command(label="Moonwalk", command=lambda: self.start_act("moonwalk"))
+        menu.add_command(label="Take a corner break", command=lambda: self.start_act("lean"))
+        menu.add_separator()
         names = sorted(self.library.skills, key=str.lower)
         for name in names:
             if name not in self.skills_off:
@@ -3141,9 +3078,6 @@ class Blip:
         elif name == "glitch":
             self.mood("sad", 2)
             self.say_kind("glitch")
-        elif name == "update":
-            self.mood("happy", 2)
-            self.say_kind("update")
         elif name == "spin":
             self.react("spin_done")
         elif name == "nap":
@@ -3200,14 +3134,14 @@ class Blip:
         distance = math.hypot(dx, dy)
         # Slightly larger radius to let go than to notice, so it doesn't flicker.
         near = distance < self.px(260 if self.watching else 220)
-        if near and self.act not in ("think", "wait", "update", "download"):
+        if near and self.act not in ("think", "wait", "download"):
             reach = min(1.0, distance / self.px(40)) / (distance or 1)
             target = (dx * reach, dy * reach)
         elif self.current_prop(time.time()) == "laptop":
             target = (0.9, 0.9)  # eyes down on the laptop screen
         elif self.act in ("think", "wait"):
             target = (0.7, -0.9)
-        elif self.act in ("update", "download"):
+        elif self.act == "download":
             target = (0.0, -1.0)
         elif self.act == "moonwalk":
             target = (0.8 * self.direction, 0.05)
@@ -3485,7 +3419,7 @@ class Blip:
             return "surprised"
         if act in ("nap", "glitch", "spin"):
             return {"nap": "sleep", "glitch": "glitch", "spin": "spin"}[act]
-        if act in ("think", "wait", "update", "download"):
+        if act in ("think", "wait", "download"):
             return "think"
         if act == "emote":
             return self.emote_face
@@ -3693,7 +3627,7 @@ class Blip:
                       fill=mix(SHELL, "#000000", 0.45), outline="")
         if act == "glitch":
             light = random.choice(GLITCH_COLORS)
-        elif act in ("think", "wait", "spin", "update", "download"):
+        elif act in ("think", "wait", "spin", "download"):
             light = ACCENT if int(now * 6) % 2 else ACCENT_DIM
         elif act == "nap":
             light = ACCENT_DIM
@@ -3998,7 +3932,7 @@ class Blip:
                           fill=SHELL, outline=OUTLINE, width=lw)
 
     def current_prop(self, now):
-        """What Blip holds: what the moment calls for, else your chosen accessory."""
+        """What Blip holds: what the moment calls for, else whatever it's carrying now."""
         act = self.act
         if act == "lean" and self.lean and self.lean["phase"] != "walk":
             return None  # hands free for a proper rest
@@ -4009,7 +3943,7 @@ class Blip:
         if (self.dragging or self.air > 0 or self.leap
                 or act in ("nap", "skate", "skip", "glitch", "spin")):
             return None
-        if self.drafting or act in ("wait", "think", "update", "download"):
+        if self.drafting or act in ("wait", "think", "download"):
             return "laptop"  # working on something
         if now < self.phone_until:
             return "phone"  # a Claude Code alert came in
@@ -4017,9 +3951,7 @@ class Blip:
             return "laptop"  # keeping Claude company while it works
         if act in ("dance", "moonwalk"):
             return "music"
-        if self.accessory == "rotate":
-            return self.rotation_pick(now)
-        return None if self.accessory == "none" else self.accessory
+        return self.rotation_pick(now)
 
     def rotation_pick(self, now):
         """Every few minutes, swap to a different accessory with a little hop."""
@@ -4159,7 +4091,7 @@ class Blip:
                 return
             # Standing still: open on the floor beside Blip, seen side-on, screen
             # tilted toward Blip, which leans over and types with its right hand.
-            working = (self.drafting or self.act in ("wait", "think", "update", "download")
+            working = (self.drafting or self.act in ("wait", "think", "download")
                        or self.working_on_claude(now))
             typing = working or now % 6 < 2.5  # idle: types in little bursts
             deck_y = ground - 4.5 * s
@@ -4545,11 +4477,8 @@ class Blip:
                 c.create_text(cx + side * (22 + phase * 10) * s, head_y + 10 * s - phase * 45 * s,
                               text="♪" if k else "♫", fill=BODY_DARK,
                               font=self.effect_font)
-        elif act in ("update", "download"):
-            if act == "download":
-                progress = self.update_progress or 0.0
-            else:
-                progress = 1.0 if t > 5.3 else min(0.99, (t / 4.2) ** 0.6)
+        elif act == "download":
+            progress = self.update_progress or 0.0
             bx1, bx2 = cx - 36 * s, cx + 36 * s
             by1, by2 = head_y - 18 * s, head_y - 9 * s
             rrect(c, bx1, by1, bx2, by2, 4 * s, fill="white", outline=BODY_DARK, width=1)
@@ -4557,8 +4486,7 @@ class Blip:
                 rrect(c, bx1 + 1.5 * s, by1 + 1.5 * s,
                       bx1 + 1.5 * s + (bx2 - bx1 - 3 * s) * progress, by2 - 1.5 * s,
                       3 * s, fill=EYE, outline="")
-            label = (f"v{self.update_version} {int(progress * 100)}%" if act == "download"
-                     else f"updating {int(progress * 100)}%")
+            label = f"v{self.update_version} {int(progress * 100)}%"
             c.create_text(cx, by1 - 7 * s, text=label,
                           fill=BODY_DARK, font=self.small_font)
 
@@ -4610,7 +4538,8 @@ class Blip:
         if not self.connected.get():
             intro = "Connect me (right-click, Claude Code) and, " + intro[0].lower() + intro[1:]
         self.mood("happy", 3)
-        self.say(intro, seconds=22, tag="Claude Code", detail=points, accent=ACCENT)
+        self.say(intro, seconds=22, tag="Claude Code", detail=points, accent=ACCENT,
+                 buttons=[("Send a test alert", self.test_alert)])
 
     def test_alert(self):
         self.alerts.put({"hook_event_name": "Stop", "cwd": str(Path(__file__).parent),

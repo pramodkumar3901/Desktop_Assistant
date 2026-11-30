@@ -45,7 +45,7 @@ makes it also run by itself:
 
 | Entry | Meaning |
 |---|---|
-| `"random": 0.6` | Now and then, among Blip's own antics. 0 to 5; Blip's antics are 1 to 3. Quiet mode stops these. |
+| `"random": 0.6` | Now and then, among Blip's own antics. 0 to 5; most of Blip's antics are 1 to 3. Quiet mode stops these. |
 | `"every_minutes": 60` | On a timer, counted from when Blip started or the skill was added. |
 | `"at": "17:30"` | Once a day at this time (24-hour clock), if Blip is running. |
 | `"claude": "done"` | When Claude Code finishes a task. `"prompt"`: when you send it one. |
@@ -60,7 +60,7 @@ Each step has exactly one of these:
 | Step | Meaning |
 |---|---|
 | `{"move": "cheer"}` | Perform a move from `moves` (or write the move right there). |
-| `{"act": "dance"}` | One of Blip's own: `think`, `glitch`, `nap`, `dance`, `update`, `spin`, `skate`, `moonwalk`, `lean`, `skip` (a skipping rope). |
+| `{"act": "dance"}` | One of Blip's own: `think`, `glitch`, `nap`, `dance`, `spin`, `skate`, `moonwalk`, `lean`, `skip` (a skipping rope). |
 | `{"say": ["one", "two"]}` | Say one of these lines. Add `"seconds"` to set how long it waits. |
 | `{"mood": "love", "seconds": 3}` | Show a face. |
 | `{"jump": true}` | Hop. |

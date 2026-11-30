@@ -20,6 +20,9 @@ import subprocess
 import threading
 from pathlib import Path
 
+# The model for everything Blip asks Claude: its lines, rewrites and chat.
+MODEL = os.environ.get("BLIP_MODEL", "claude-sonnet-5-5")
+
 CHAT_PROMPT = (
     "The user is talking to you through Blip, a tiny desktop pet. Blip shows only your "
     "last message, in a small speech card, so keep it short and plain: a few sentences, "
@@ -123,7 +126,7 @@ class Turn:
         threading.Thread(target=self.run, daemon=True).start()
 
     def command(self):
-        return [self.exe, "-p",
+        return [self.exe, "-p", "--model", MODEL,
                 "--input-format", "stream-json", "--output-format", "stream-json",
                 "--verbose",
                 # Anything that needs your OK comes here as a request.
