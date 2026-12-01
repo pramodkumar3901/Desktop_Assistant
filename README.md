@@ -52,6 +52,7 @@ The right-click menu, in three groups:
 | **Chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks (the app and tasks are Claude only) |
 | **AI service** | [Claude, ChatGPT, Antigravity or GitHub Copilot](#ai-service) |
 | **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
+| **Selected text** | [Improve or translate what you select](#improve-what-you-select): default button, language, on or off |
 | **Say something** | A line of encouragement, a joke or a check-in |
 | **Skills** | Moonwalk, Take a corner break, your skills, Turn skills on or off, Open my skills folder |
 | **Claude Code** | Connected to Claude Code, Show alerts, A mini Blip for each extra session, Help and test alert |
@@ -157,6 +158,62 @@ doesn't save the picture. Esc cancels.
 - Copied text and screen pictures are sent only when you ask. These one-off requests run
   Claude with no tools and aren't saved as chats.
 - A website watcher visits the address you gave it.
+
+## Improve what you select
+
+Select a sentence or more in another app and two buttons appear beside it:
+**✨ Improve** and **Translate**. Blip stops, turns and tilts its head, moves its eyes
+to your text and points at it. **Improve** rewrites it in a **professional** tone;
+**Translate** translates it into **English**. The result is put in place of the original,
+with:
+
+- **Keep**: leave the new text.
+- **Change**: Professional, Friendly, Shorter or Grammar only, translate it, pick another
+  language for this once, or type what to change.
+- **Revert**: put your original back.
+
+Ignore the buttons for 10 seconds, or click or switch away, and they go and Blip carries
+on. If you move on from a finished rewrite, the new text stays.
+
+**Make it yours** under **Selected text** in the menu:
+
+- **Default button**: which one comes first and stands out. Pick **Translate**, or
+  **Improve** with the tone it should use. With **Translate** as the default, the
+  **Improve** button beside it uses the professional tone.
+- **Translate to**: English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali,
+  Spanish, French, German, Japanese, Chinese (Simplified), Arabic, or type another.
+- **Offer to improve text I select**: turn the whole feature off.
+
+How good a translation is depends on the [AI service](#ai-service). Check it before you
+send anything that matters.
+
+**What's read and sent.** Right after a mouse drag, a double click, letting go of Shift or
+Ctrl+A, Blip asks Windows (through the accessibility interface screen readers use) what's
+selected. It doesn't read what you type, and keeps and logs none of the text. Nothing goes
+to the [AI service](#ai-service) until you click **Improve**.
+
+**Never offered** in password boxes, terminals or common password managers, for fewer than
+two words or 12 characters (4 characters in writing without spaces, such as Japanese,
+Chinese or Thai), for more than 6,000 characters, or while you're presenting or
+full screen.
+
+**Replacing safely.** Blip pastes only if the same window is in front with the same text
+selected. For **Change** and **Revert** it must find its own text again without doubt;
+if you've edited it, you get a **Copy** button instead. Text that can't be edited, such as
+a web page, gets a suggestion to copy. Your clipboard is saved and put back, and the
+passing use is kept out of clipboard history. If an app never shows the pasted text, the
+new version stays on your clipboard and Blip says so (Ctrl+Z undoes in most apps).
+
+**Limits.**
+
+- Only apps that report their selection to Windows work. Rich text boxes and Edge's text
+  boxes, web editors and pages did in testing. Old-style plain Windows text boxes don't.
+- Pasting is plain text, so bold, links and other formatting in the selection are lost.
+- Apps run as administrator can't be pasted into.
+- Terminals built into other apps are recognised by what they report; check before you
+  rely on that in your editor.
+- **Not yet tested:** the real Ctrl+V paste and clipboard restore (the other checks used
+  a stand-in), and Word, Outlook, Teams, Chrome and other apps.
 
 ## AI service
 
