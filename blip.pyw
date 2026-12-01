@@ -38,6 +38,7 @@ from tkinter import font as tkfont
 import blip_caret
 import blip_chat
 import blip_helper
+import blip_improve
 import blip_providers
 import blip_session
 import blip_skills
@@ -59,7 +60,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -1054,7 +1055,7 @@ CLAUDE_HELP = (
 
 # --- The pet -----------------------------------------------------------------
 
-class Blip(blip_helper.Assistant):
+class Blip(blip_helper.Assistant, blip_improve.Improver):
     FRAME_MS = 33
 
     def __init__(self, root, lines, alerts=None, hotkeys=None, parent=None, task=None):
@@ -1118,6 +1119,7 @@ class Blip(blip_helper.Assistant):
         self.watching = False
         self.next_blink = now + 3
         self.look = (0.0, 0.0)
+        self.gaze = (0.0, 0.0)       # where its whole head is turned: toward your text
         self.step = 0.0
         self.gait = 0.0              # 0..1 through one full left-right step cycle
         self.foot_off = [0.0, 0.0]   # each foot's offset from its rest spot
@@ -1212,6 +1214,14 @@ class Blip(blip_helper.Assistant):
             blip_providers.use(settings.get("provider", blip_providers.DEFAULT))
             self.brain_var = tk.StringVar(value=blip_providers.current().key)
             self.init_assistant(settings, log)
+            self.init_improve(settings, rewrite_text, {
+                "transparent": TRANSPARENT, "mix": mix,
+                "colors": {"card": CARD, "raised": CARD_RAISED, "border": CARD_BORDER_HI,
+                           "text": CARD_TEXT, "muted": CARD_MUTED,
+                           "accent": blip_improve.ACCENT},
+                "fonts": {"body": self.chat_font, "small": self.bubble_font,
+                          "button": self.button_font, "tag": self.tag_font},
+            }, make_overlay, raise_overlay, log)
             self.library = blip_skills.Library([SKILLS_DIR, MY_SKILLS_DIR])
             self.library.refresh()
             self.log_skill_problems()
@@ -1312,6 +1322,7 @@ class Blip(blip_helper.Assistant):
         drafts.add_command(label=f"Tip: copy text, then press {DRAFT_HOTKEY_LABEL}",
                            state="disabled")
         menu.add_cascade(label="Rewrite copied text", menu=drafts)
+        self.improve_menu(menu, submenu, heading)
         menu.add_command(label="Say something", command=self.say_something)
         skills = submenu()
         skills.configure(postcommand=lambda m=skills: self.fill_skills(m))
@@ -1552,7 +1563,7 @@ class Blip(blip_helper.Assistant):
                        "skills_off": sorted(self.skills_off),
                        "provider": blip_providers.current().key,
                        "models": self.models,
-                       **self.assistant_settings()})
+                       **self.assistant_settings(), **self.improve_settings()})
 
     def on_press(self, event):
         if self.door:
@@ -2659,6 +2670,7 @@ class Blip(blip_helper.Assistant):
                 and not self.ask_box and not self.chat_turn
                 and now > self.bubble_until - 0.5 and not self.chat_open()
                 and not self.assistant_busy()
+                and not (self.parent is None and self.improving)
                 and not self.working_on_claude(now))
 
     def start_install(self, now):
@@ -2778,6 +2790,7 @@ class Blip(blip_helper.Assistant):
 
     def hide_now(self):
         self.hidden = True
+        self.close_improve(release=False)
         if self.ask_box:
             self.ask_box.close()
         self.hush()
@@ -2910,7 +2923,7 @@ class Blip(blip_helper.Assistant):
                 and not self.menu_open and not self.dragging and self.air == 0
                 and not self.vx and not self.leap and not self.door and not self.drafting
                 and not self.ask_box and not self.chat_turn
-                and not self.assistant_busy())
+                and not self.attending() and not self.assistant_busy())
 
     def run_skill(self, name):
         """Perform a skill now."""
@@ -3152,6 +3165,7 @@ class Blip(blip_helper.Assistant):
                 and not self.menu_open and self.jump_started is None
                 and not self.dragging and self.air == 0 and not self.vx and not self.leap
                 and not self.door and not self.ask_box and not self.chat_turn
+                and not self.attending()
                 and (self.parent is not None or not (
                     self.holding() or self.job or self.assistant_window_open()))
                 and self.aside_to is None and not self.vault
@@ -3183,7 +3197,12 @@ class Blip(blip_helper.Assistant):
         distance = math.hypot(dx, dy)
         # Slightly larger radius to let go than to notice, so it doesn't flicker.
         near = distance < self.px(260 if self.watching else 220)
-        if near and self.act not in ("think", "wait", "download"):
+        toward = self.toward_text()
+        self.gaze = tuple(a + (b - a) * 0.3
+                          for a, b in zip(self.gaze, toward or (0.0, 0.0)))
+        if toward:  # eyes hard over to what you selected, wherever the mouse is
+            target = (1.6 * toward[0], 1.9 * toward[1])
+        elif near and self.act not in ("think", "wait", "download"):
             reach = min(1.0, distance / self.px(40)) / (distance or 1)
             target = (dx * reach, dy * reach)
         elif self.current_prop(time.time()) == "laptop":
@@ -3202,6 +3221,16 @@ class Blip(blip_helper.Assistant):
             target = (0.0, 0.0)
         self.look = tuple(a + (b - a) * 0.35 for a, b in zip(self.look, target))
         return near
+
+    def toward_text(self):
+        """Which way your selected text is from Blip's face, as a unit step, or None."""
+        point = self.attention_point()
+        if not point:
+            return None
+        dx = point[0] - (self.x + self.w / 2)
+        dy = point[1] - (self.window_y() + self.h - 62 * self.s)
+        length = math.hypot(dx, dy) or 1
+        return dx / length, dy / length
 
     # -- keeping out of your way
 
@@ -3270,8 +3299,10 @@ class Blip(blip_helper.Assistant):
                 return (mx - pad, my - pad, mx + pad, my + pad)
             return None
         self.pointer_since = None
-        zone = self.caret_zone()
-        return zone if zone and self.covers(zone) else None
+        for zone in (*self.attention_zones(), self.caret_zone()):
+            if zone and self.covers(zone):
+                return zone
+        return None
 
     def plan_vault(self, now, zone):
         """A jump from here that carries Blip clean over the zone, or None: too near
@@ -3406,7 +3437,7 @@ class Blip(blip_helper.Assistant):
                                    right - self.w))
             return False
         walking = (self.mode == "walk" and self.act is None and not self.watching
-                   and not self.bubble_until and not self.menu_open and not self.ask_box
+                   and not self.attending() and not self.bubble_until and not self.menu_open and not self.ask_box
                    and self.jump_started is None and grounded and not self.vx)
         zone = self.caret_zone() if grounded else None
         was_clear = not (zone and self.covers(zone))
@@ -3480,6 +3511,9 @@ class Blip(blip_helper.Assistant):
             return "think" if self.lean_resting() == "think" else "sleep"
         if now < self.mood_until:
             return self.mood_face
+        job = self.attending()
+        if job and job["stage"] in ("busy", "writing"):
+            return "think"
         if now < self.talk_until:
             return "talk"
         if now > self.next_blink:
@@ -3523,6 +3557,9 @@ class Blip(blip_helper.Assistant):
             return math.sin(now * 10) * 5
         if walking:
             return math.sin(self.step) * 3
+        point = self.attention_point()
+        if point:
+            return 15 * self.gaze[0]
         if self.watching:
             return max(-9.0, min(9.0, self.look[0] * 9))
         return 0.0
@@ -3561,8 +3598,14 @@ class Blip(blip_helper.Assistant):
         # rotated about the vertical axis by `yaw`.
         sit = self.sit_amount(now)
         side_on = (walking or act in ("moonwalk", "skate", "lean")) and not airborne
+        text = self.attention_point() if not walking and not airborne else None
         if "turn" in pose:
             self.turn += (pose["turn"] - self.turn) * 0.6
+        elif text:  # part of the way round, toward what you selected
+            away = text[0] - (self.x + self.w / 2)
+            if abs(away) > 40 * s:
+                self.direction = 1 if away > 0 else -1
+            self.turn += (min(0.85, abs(away) / (260 * s)) - self.turn) * 0.25
         else:
             self.turn += ((1.0 if side_on else 0.0) - self.turn) * 0.14
         yaw = math.radians(50) * self.turn * self.direction
@@ -3692,7 +3735,7 @@ class Blip(blip_helper.Assistant):
         # head: a glossy shell, bevelled bezel and screen, tilting on its neck
         hw = 64 * s * (1 - stretch * 0.3)
         hh = 50 * s * (1 + stretch * 0.4) + breathe * 0.5 * s
-        hy2 = body_top + 6 * s - bob * 1.5 * s
+        hy2 = body_top + 6 * s - bob * 1.5 * s + 4.5 * s * self.gaze[1]  # chin up
         hy1 = hy2 - hh
         hx1, hx2 = cx - hw / 2, cx + hw / 2
         angle = math.radians(self.tilt)
@@ -3744,7 +3787,7 @@ class Blip(blip_helper.Assistant):
         # the bezel and screen are on the front face, narrowed and shifted toward it.
         layer[:] = [cos_y + 0.6 * abs(sin_y), 0.0]
         shaded(box, hx1, hy1, hx2, hy2, 16 * s, shell, SHELL_HI, outline=OUTLINE)
-        layer[:] = [cos_y, 0.27 * hw * sin_y]
+        layer[:] = [cos_y, 0.27 * hw * sin_y + 2.5 * s * self.gaze[0]]
         box(hx1 + 3.5 * s, hy1 + 3.5 * s, hx2 - 3.5 * s, hy2 - 3.5 * s, 13 * s,
             fill=BEZEL_DARK, outline="")
         box(hx1 + 3.5 * s, hy1 + 3.5 * s, hx2 - 3.5 * s, hy2 - 5.5 * s, 13 * s,
@@ -3819,6 +3862,8 @@ class Blip(blip_helper.Assistant):
 
         self.head_y = band_y - band_rise - 5 * s
         self.draw_prop(c, now, cx, bx1, bx2, body_top, cup, ground, walking)
+        if self.attending() and not walking and not airborne:
+            self.point_at_text(c, now, bx1, bx2, body_top)
         if self.chute:
             self.draw_chute(c, now, cx, body_top, front=True)
         if "hand_left" in pose or "hand_right" in pose:
@@ -3837,6 +3882,16 @@ class Blip(blip_helper.Assistant):
         self.draw_mood_effects(c, now, cx, self.head_y, self.face_now)
         if abs(self.swing) > 0.002:
             self.rotate_all(*self.pivot, self.swing)
+
+    def point_at_text(self, c, now, bx1, bx2, body_top):
+        """An arm stretched out toward what you selected, so it's plain where it's
+        looking."""
+        gx, gy = self.gaze
+        side = 1 if gx >= 0 else -1
+        x0, y0 = (bx2 - 1 * self.s if side > 0 else bx1 + 1 * self.s), body_top + 7 * self.s
+        reach = (36 + math.sin(now * 3) * 1.5) * self.s
+        out = max(abs(gx) * reach, 30 * self.s)  # always clear of the headphones
+        self.draw_limb(c, side, x0, y0, x0 + side * out, y0 + gy * reach)
 
     def draw_skipping(self, c, t, cx, bx1, bx2, body_top, ground):
         """The skipping rope. It turns over Blip's head, comes down in front, passes
@@ -3983,6 +4038,8 @@ class Blip(blip_helper.Assistant):
     def current_prop(self, now):
         """What Blip holds: what the moment calls for, else whatever it's carrying now."""
         act = self.act
+        if self.attending():
+            return None  # a free hand to point with
         if act == "lean" and self.lean and self.lean["phase"] != "walk":
             return None  # hands free for a proper rest
         if act == "skill" and self.skill and self.skill["kind"] == "move":
@@ -4807,6 +4864,7 @@ class Blip(blip_helper.Assistant):
             self.take_hotkeys()
             if self.alive:
                 self.assistant_step(now)
+                self.improve_step(now)
             if self.hidden and self.chat_turn and any(
                     kind in ("permission", "reply", "error")
                     for _, kind, _ in list(self.chat_events.queue)):

@@ -19,7 +19,8 @@ ASK_LINES = (2, 8)       # the box grows from this many lines to this many
 class AskBox:
     """A small card above Blip with a box for a question or a task."""
 
-    def __init__(self, master, colors, fonts, width, draft, on_send, links, on_close):
+    def __init__(self, master, colors, fonts, width, draft, on_send, links, on_close,
+                 title="ASK BLIP"):
         """colors: card, raised, border, text, muted, accent. fonts: body, small, tag.
         links: [(label, action)] along the bottom. on_send(text) returns True if it
         was taken. on_close(draft) gets whatever is left unsent."""
@@ -48,7 +49,7 @@ class AskBox:
         head = tk.Frame(card, bg=c["card"])
         head.pack(fill="x", padx=pad, pady=(pad // 2, 0))
         label(head, "●", color=c["accent"], font="tag").pack(side="left")
-        label(head, "ASK BLIP", font="tag").pack(side="left", padx=(4, 0))
+        label(head, title, font="tag").pack(side="left", padx=(4, 0))
         label(head, "×", self.close).pack(side="right")
 
         # The text box fills a frame of a fixed pixel width, whatever the font.
