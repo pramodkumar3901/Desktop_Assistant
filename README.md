@@ -52,7 +52,7 @@ The right-click menu, in three groups:
 | **Chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks (the app and tasks are Claude only) |
 | **AI service** | [Claude, ChatGPT, Antigravity or GitHub Copilot](#ai-service) |
 | **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
-| **Selected text** | [Improve or translate what you select](#improve-what-you-select): default button, language, on or off |
+| **Selected text** | [Improve what you type, translate what you read](#improve-what-you-select): tone, language, on or off |
 | **Say something** | A line of encouragement, a joke or a check-in |
 | **Skills** | Moonwalk, Take a corner break, your skills, Turn skills on or off, Open my skills folder |
 | **Claude Code** | Connected to Claude Code, Show alerts, A mini Blip for each extra session, Help and test alert |
@@ -113,7 +113,11 @@ made on your PC. Turn them off with **Morning briefing and wrap-up**.
 
 ### Focus and good timing
 
-During focus time, Blip stops its antics and holds Claude Code's "done" messages. It still
+During focus time, Blip's eyes turn **amber** and it walks to the nearer bottom corner of
+the screen and stays there, holding nothing, without following your mouse. If you're
+typing in that corner, it takes the other one. It stops its antics and skills, and holds
+Claude Code's "done" messages. If you select text, the button still appears, but Blip
+doesn't turn or point. It goes back to normal when focus time ends. It still
 shows your reminders, anything you asked it to watch, and Claude needing you. When time's
 up it asks how it went.
 
@@ -161,36 +165,42 @@ doesn't save the picture. Esc cancels.
 
 ## Improve what you select
 
-Select a sentence or more in another app and two buttons appear beside it:
-**✨ Improve** and **Translate**. Blip stops, turns and tilts its head, moves its eyes
-to your text and points at it. **Improve** rewrites it in a **professional** tone;
-**Translate** translates it into **English**. The result is put in place of the original,
-with:
+Select a sentence or more in another app and a button appears beside it. Which one depends
+on the text. Blip stops, turns and tilts its head, moves its eyes to the text and points
+at it.
+
+**Where you type: ✨ Improve.** Your text is rewritten **in English**, in a
+**professional** tone, and put in its place. A draft in another language comes out in
+English. Then:
 
 - **Keep**: leave the new text.
-- **Change**: Professional, Friendly, Shorter or Grammar only, translate it, pick another
-  language for this once, or type what to change.
+- **Change**: Professional, Friendly, Shorter or Grammar only, or type what to change.
 - **Revert**: put your original back.
 
-Ignore the buttons for 10 seconds, or click or switch away, and they go and Blip carries
+**Where you read: Translate.** On a web page, a received message or other text you can't
+edit, the translation is shown beside it and the page is left alone. **Copy** it, choose
+**Other language…** for this once, or **Read it all** when it's long. It translates
+into **English** until you choose another language.
+
+Ignore the button for 10 seconds, or click or switch away, and it goes and Blip carries
 on. If you move on from a finished rewrite, the new text stays.
 
 **Make it yours** under **Selected text** in the menu:
 
-- **Default button**: which one comes first and stands out. Pick **Translate**, or
-  **Improve** with the tone it should use. With **Translate** as the default, the
-  **Improve** button beside it uses the professional tone.
-- **Translate to**: English, Hindi, Telugu, Tamil, Kannada, Malayalam, Marathi, Bengali,
-  Spanish, French, German, Japanese, Chinese (Simplified), Arabic, or type another.
-- **Offer to improve text I select**: turn the whole feature off.
+- **Where you type**: the tone **Improve** uses. The result is always English.
+- **Translate into**: the language you read in: English, Hindi, Telugu, Tamil, Kannada,
+  Malayalam, Marathi, Bengali, Spanish, French, German, Japanese, Chinese (Simplified),
+  Arabic, or type another.
+- **Offer help with text I select**: turn the whole feature off.
 
 How good a translation is depends on the [AI service](#ai-service). Check it before you
-send anything that matters.
+rely on it for anything that matters. Blip goes by what the app says about whether text
+can be edited; an app that gets that wrong gets the wrong button.
 
 **What's read and sent.** Right after a mouse drag, a double click, letting go of Shift or
 Ctrl+A, Blip asks Windows (through the accessibility interface screen readers use) what's
 selected. It doesn't read what you type, and keeps and logs none of the text. Nothing goes
-to the [AI service](#ai-service) until you click **Improve**.
+to the [AI service](#ai-service) until you click **Improve** or **Translate**.
 
 **Never offered** in password boxes, terminals or common password managers, for fewer than
 two words or 12 characters (4 characters in writing without spaces, such as Japanese,
@@ -212,8 +222,8 @@ new version stays on your clipboard and Blip says so (Ctrl+Z undoes in most apps
 - Apps run as administrator can't be pasted into.
 - Terminals built into other apps are recognised by what they report; check before you
   rely on that in your editor.
-- **Not yet tested:** the real Ctrl+V paste and clipboard restore (the other checks used
-  a stand-in), and Word, Outlook, Teams, Chrome and other apps.
+- Tested with a real mouse, paste and clipboard on a test page in Edge. **Not yet
+  tested:** Word, Outlook, Teams, Chrome and other apps.
 
 ## AI service
 

@@ -286,6 +286,11 @@ class Assistant:
     def focus_now(self):
         return self.store.state.get("focus")
 
+    def focusing(self):
+        """True while a focus session is running: Blip keeps out of the way."""
+        focus = self.parent is None and getattr(self, "store", None) and self.focus_now()
+        return bool(focus and not focus.get("over"))
+
     def start_focus(self, minutes, task=""):
         now = time.time()
         self.store.state["focus"] = {"started": now, "until": now + minutes * 60,
