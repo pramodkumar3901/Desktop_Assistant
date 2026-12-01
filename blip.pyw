@@ -2,7 +2,7 @@
 
 A little 3D robot with a screen for a face and big glowing eyes, in the spirit of the animated office
 assistants of the 90s, updated for the age of AI: it thinks out loud, glitches,
-naps when rate limited and now and then offers help nobody asked for.
+and naps when rate limited.
 
 Standard library only. Lines come from the Claude Code CLI (`claude -p`),
 so it uses your existing Claude login and needs no API key.
@@ -79,13 +79,6 @@ KINDS = {
     "funny": "a joke or silly observation, ideally about being a tiny AI",
     "checkin": "a gentle check-in asking how the person is doing, sometimes nudging "
                "them to drink water, stretch, rest their eyes or take a break",
-    "suggest": "an over-eager, unnecessary offer of help. Start with 'It looks like "
-               "you're' followed by something true of anyone at a computer (moving "
-               "the mouse, blinking, sitting, it being a weekday) and end with a "
-               "question offering help",
-    "help": "the cheerful, completely useless 'help' Blip gives right after the "
-            "person accepts its offer",
-    "declined": "a mildly dramatic but good-natured reaction to being told 'No thanks'",
     "thought": "a random thought Blip says out loud about being a small AI (tokens, "
                "context windows, training data, prompts) that non-experts still find funny",
     "glitch": "an apology right after Blip briefly glitched or hallucinated something absurd",
@@ -129,15 +122,6 @@ FALLBACK = {
     "glitch": ["Sorry. For a second I was certain I was a toaster.",
                "Ignore that. I hallucinated a very confident penguin.",
                "Small glitch. Everything is fine. I am fine. Beep."],
-    "suggest": ["It looks like you're using a computer. Would you like help with that?",
-                "It looks like you're blinking. Want me to count them for you?",
-                "It looks like you're moving the mouse. Shall I narrate it?"],
-    "help": ["Step one: breathe. Step two: there is no step two. You're welcome!",
-             "I've analyzed everything. Conclusion: you're doing great. No charge.",
-             "Helping complete! I cheered really loudly on the inside."],
-    "declined": ["Totally fine. I'll be down here. Helping. Quietly. Ready.",
-                 "No worries! Filed under 'maybe later'. Like, ten seconds later.",
-                 "Understood. Deleting my feelings. Done. Mostly."],
 }
 NAP_DONE = ["I wasn't asleep. I was indexing. With my eyes closed.",
             "Rate limit cleared! I'm back!",
@@ -168,7 +152,7 @@ SKIP_AIR = 0.28          # share of a turn, each side of the rope's low point, s
 # name, weight, seconds (skipping has no weight: skills/skipping.json says how often)
 ANTICS = [("think", 3.0, 3.0), ("glitch", 1.5, 1.4), ("nap", 1.0, 10.0),
           ("dance", 1.5, 4.5), ("spin", 1.0, 3.0),
-          ("suggest", 0.2, 0.0), ("skate", 1.5, 6.0), ("emote", 2.5, 3.0),
+          ("skate", 1.5, 6.0), ("emote", 2.5, 3.0),
           ("moonwalk", 1.2, 5.5), ("lean", 1.6, 0.0), ("skip", 0.0, SKIP_TURN * 10)]
 LEAN_DONE = ["Corner break over. Back to being helpful!",
              "That wall is surprisingly comfy.",
@@ -270,8 +254,7 @@ EDITOR_PROMPT = (
 FEEDBACK_KEEP = 10       # how much earlier feedback goes along with a new request
 # The small header on each speech card.
 KIND_TAGS = {"encourage": "For you", "funny": "Joke", "checkin": "Check-in",
-             "thought": "Thought", "glitch": "Oops", "help": "Help",
-             "declined": "Blip", "suggest": "Suggestion"}
+             "thought": "Thought", "glitch": "Oops"}
 SKATE_DONE = ["Did you see that? Tell me you saw that.",
               "Skateboarding: 1. Gravity: 0.",
               "I have no idea how I stopped. Nobody look."]
@@ -1154,6 +1137,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.near_since, self.loved = None, False
         self.aside_to = None     # where it's heading to get out of your way
         self.corner = 0          # focus time: its corner, -1 left or 1 right
+        self.seat = 0.0          # focus time: 0 standing .. 1 sat against that corner
         self.vault = None        # a jump over the typing cursor, while it happens
         self.pointer_since = None  # since when the mouse has been on it
         self.caret = parent.caret if parent else blip_caret.CaretWatcher(log)
@@ -1784,21 +1768,6 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
     def mood(self, face, seconds):
         self.mood_face, self.mood_until = face, time.time() + seconds
-
-    def suggest(self):
-        line = self.lines.take("suggest", wait=False) or random.choice(FALLBACK["suggest"])
-        self.say(line, seconds=15, tag="Suggestion",
-                 buttons=[("Yes please!", self.accept), ("No thanks", self.decline)])
-        self.wave_until = time.time() + 15
-
-    def accept(self):
-        self.jump()
-        self.mood("love", 3)
-        self.say_kind("help")
-
-    def decline(self):
-        self.mood("cry", 5)
-        self.say_kind("declined")
 
     def say(self, text, seconds=None, buttons=(), tag="Blip", detail=None, accent=None,
             width=190, owner=None):
@@ -3035,11 +3004,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.next_antic = now + random.uniform(*ANTIC_GAP)
             self.run_skill(name[len("skill:"):])
             return
-        if name == "suggest":
-            self.act = None
-            self.next_antic = now + random.uniform(*ANTIC_GAP)
-            self.suggest()
-        elif name == "lean":
+        if name == "lean":
             self.begin_lean(now)
         else:
             self.act, self.act_start, self.act_end = name, now, now + seconds
@@ -3054,6 +3019,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         seconds = next(a[2] for a in ANTICS if a[0] == name)
         now = time.time()
         self.last_antic = name
+        if name in ("lean", "nap") and self.focusing():
+            return  # it stays sitting up while you focus
         if name == "lean":
             self.begin_lean(now)
             return
@@ -3114,10 +3081,10 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         return False
 
     def sit_amount(self, now):
-        """0 standing .. 1 sitting on the floor, for the corner break."""
+        """0 standing .. 1 sitting on the floor: a corner break, or focus time."""
         lean = self.lean if self.act == "lean" else None
         if not lean or lean["phase"] == "walk":
-            return 0.0
+            return 0.5 - 0.5 * math.cos(math.pi * self.seat)
         age = now - lean["at"]
         if lean["phase"] == "sit":
             k = min(1.0, age / 0.7)
@@ -3415,10 +3382,11 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         return True
 
     def keep_to_corner(self, now):
-        """Focus time: walk to the nearer bottom corner and stay there, quietly.
-        True while on the way."""
+        """Focus time: walk to the nearer bottom corner and sit there leaning against
+        the screen's edge, awake. True while on the way."""
         left, _, right, _ = self.area()
-        ends = {-1: float(left), 1: float(right - self.w)}
+        inset = self.px(40) - self.w / 2  # where its back meets the edge
+        ends = {-1: left + inset, 1: right - self.w - inset}
         if not self.corner:
             self.corner = -1 if self.x - ends[-1] < ends[1] - self.x else 1
             if self.skill:
@@ -3436,7 +3404,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         if abs(distance) < 1:
             self.x = ends[self.corner]
             self.direction = -self.corner  # facing back into the screen
+            self.seat = min(1.0, self.seat + self.FRAME_MS / 700)  # and down it sits
             return False
+        self.seat = 0.0
         step = min(abs(distance), CORNER_SPEED * self.s * self.FRAME_MS / 1000)
         self.direction = 1 if distance > 0 else -1
         self.x += self.direction * step
@@ -3449,13 +3419,22 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.vault_step(now)
             return False
         if self.step_aside(now):
+            self.seat = 0.0
             return True
         if self.vault:
             return False  # just took off
-        if not self.focusing():
+        grounded = not (self.dragging or self.air > 0 or self.leap or self.chute or self.vx)
+        if not grounded:
+            self.seat = 0.0
+        if self.focusing():
+            if grounded:
+                return self.keep_to_corner(now)
+        elif self.seat > 0:  # focus is over: stand up before setting off
+            self.seat = max(0.0, self.seat - self.FRAME_MS / 600)
+            self.mode, self.mode_until = "rest", now + 0.5
+            return False
+        else:
             self.corner = 0
-        elif not (self.dragging or self.air > 0 or self.leap or self.chute or self.vx):
-            return self.keep_to_corner(now)
         if now > self.mode_until:
             if self.mode == "walk":
                 self.mode, self.mode_until = "rest", now + random.uniform(1.5, 4)
@@ -3571,6 +3550,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             return math.sin(now * 2.5) * 5  # looking around while it hangs
         if act == "skill" and "tilt" in self.pose:
             return self.pose["tilt"]
+        if self.seat > 0 and act is None:  # focus: leaning back against the edge
+            return self.corner * 9 * self.sit_amount(now) + math.sin(now * 1.1) * 0.8
         if act == "skate":
             return 7 * self.direction + math.sin(now * 6) * 3
         if self.current_prop(now) == "laptop":
@@ -3638,7 +3619,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         # turns back to face you when it stops. Everything below is drawn as if
         # rotated about the vertical axis by `yaw`.
         sit = self.sit_amount(now)
-        side_on = (walking or act in ("moonwalk", "skate", "lean")) and not airborne
+        side_on = (walking or sit > 0 or act in ("moonwalk", "skate", "lean")) \
+            and not airborne
         text = self.attention_point() if not walking and not airborne else None
         if "turn" in pose:
             self.turn += (pose["turn"] - self.turn) * 0.6

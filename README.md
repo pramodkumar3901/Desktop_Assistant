@@ -114,8 +114,9 @@ made on your PC. Turn them off with **Morning briefing and wrap-up**.
 ### Focus and good timing
 
 During focus time, Blip's eyes turn **amber** and it walks to the nearer bottom corner of
-the screen and stays there, holding nothing, without following your mouse. If you're
-typing in that corner, it takes the other one. It stops its antics and skills, and holds
+the screen and sits there, leaning back against the screen's edge. It stays awake, holds
+nothing and doesn't follow your mouse. If you're typing in that corner, it takes the
+other one. It stops its antics and skills, and holds
 Claude Code's "done" messages. If you select text, the button still appears, but Blip
 doesn't turn or point. It goes back to normal when focus time ends. It still
 shows your reminders, anything you asked it to watch, and Claude needing you. When time's
@@ -375,8 +376,6 @@ Every 25–70 seconds it does something on its own:
   (also in **Skills → Take a corner break**)
 - **Moonwalks**: faces one way and glides the other, up on its toes (also in **Skills → Moonwalk**)
 - **Pulls a face** (heart eyes, a wink, a scowl, tears...) and sometimes explains it
-- Now and then, **offers help nobody asked for**: "It looks like you're...", with
-  **Yes please!** and **No thanks** buttons
 
 Tick **Quiet mode** in the right-click menu to stop the random antics.
 
