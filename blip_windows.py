@@ -5,6 +5,7 @@ Blip never records what you type. To know you're away it asks only how long it h
 been since the last key or mouse movement."""
 
 import ctypes
+import os
 import struct
 import zlib
 from ctypes import wintypes
@@ -25,6 +26,22 @@ def idle_seconds():
         return 0.0
     ctypes.windll.kernel32.GetTickCount.restype = wintypes.DWORD
     return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def front_window_centre():
+    """The middle of the window you're working in, or None if it's Blip's own."""
+    user32 = ctypes.WinDLL("user32")
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    window = user32.GetForegroundWindow()
+    if not window:
+        return None
+    owner, rect = wintypes.DWORD(), wintypes.RECT()
+    user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+    if owner.value == os.getpid() or not user32.GetWindowRect(window, ctypes.byref(rect)):
+        return None
+    return (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
 
 
 def notification_state():

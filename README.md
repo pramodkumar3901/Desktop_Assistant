@@ -42,26 +42,25 @@ it back). Right-click it for **Hide Blip / Show Blip** (it leaves or returns thr
 | Right-click Blip | The menu below |
 | Click a speech card | Closes it (buttons do their own thing) |
 
-The right-click menu, in three groups:
+The right-click menu keeps the everyday things on top and groups the rest:
 
 | Menu | Holds |
 | --- | --- |
 | **Ask Blip…** | The same box as clicking Blip |
-| **My stuff, Today's briefing, Wrap up my day, Focus** | [Your assistant](#your-assistant) |
-| **Help with copied text, Ask about my screen** | [Copied text and your screen](#copied-text-and-your-screen) |
-| **Chat** | Show the last reply, Open in the Claude app, New chat, Choose the folder for tasks (the app and tasks are Claude only) |
-| **AI service** | [Claude, ChatGPT, Antigravity or GitHub Copilot](#ai-service) |
-| **Rewrite copied text** | Improve it, Fix grammar only, Open the draft chat, Undo last rewrite |
-| **Selected text** | [Improve what you type, translate what you read](#improve-what-you-select): tone, language, on or off |
-| **Say something** | A line of encouragement, a joke or a check-in |
-| **Skills** | Moonwalk, Take a corner break, your skills, Turn skills on or off, Open my skills folder |
-| **Claude Code** | Connected to Claude Code, Show alerts, A mini Blip for each extra session, Help and test alert |
-| **Look** | Size (Tiny, the default; Medium; Large) |
-| **Updates** | The version, Update automatically, Check for updates now |
-| **Quiet mode** | No random antics |
-| **Morning briefing and wrap-up** | The two daily cards |
-| **Wait while I'm busy or away** | [Good timing](#focus-and-good-timing) |
+| **Ask about my screen…** | [Copied text and your screen](#copied-text-and-your-screen) |
+| **Chat** | Show the last reply, New chat, Open in the Claude app, Choose the folder for tasks (the app and tasks are Claude only) |
+| **Copied text** | Summarize, explain, translate, draft a reply, make tasks, and **Rewrite it** (improve, fix grammar, the draft chat, undo) |
+| **My day** | My stuff, Today's briefing, Wrap up my day ([your assistant](#your-assistant)) |
+| **Focus** | 25, 45 or 60 minutes, Stop focusing |
+| **Fun** | Say something, **Skills** (Moonwalk, Take a corner break, your skills, turn them on or off, your folder) |
+| **Settings** | [AI service](#ai-service), [Selected text](#improve-what-you-select), Claude Code, Size, Stay out of my way, Quiet mode, Morning briefing and wrap-up, Wait while I'm busy or away, Updates |
 | **Bye, Blip (quit)** | Walks out through a door and closes Blip |
+
+**While you work** (a key or mouse move in the last two minutes) Blip rests longer, strolls
+less and does antics about four times less often. With two or more screens it leaves the one
+you're on for another and keeps off yours; it follows where your mouse is moving, or the window
+you're typing in. Drag it back or use **Find Blip** and it stays for ten minutes. Untick
+**Settings → Stay out of my way while I work** to turn this off.
 
 ## Your assistant
 
@@ -144,7 +143,7 @@ Windows does with it, so read the steps before you save.
 
 ### Copied text and your screen
 
-**Help with copied text** (menu, or type it) summarizes, explains, translates, drafts a
+**Copied text** (menu, or type it) summarizes, explains, translates, drafts a
 reply or finds your tasks in the text on your clipboard. Tasks are added only after you
 press **Add**. Up to 12,000 characters.
 
@@ -186,7 +185,7 @@ into **English** until you choose another language.
 Ignore the button for 10 seconds, or click or switch away, and it goes and Blip carries
 on. If you move on from a finished rewrite, the new text stays.
 
-**Make it yours** under **Selected text** in the menu:
+**Make it yours** under **Settings → Selected text** in the menu:
 
 - **Where you type**: the tone **Improve** uses. The result is always English.
 - **Translate into**: the language you read in: English, Hindi, Telugu, Tamil, Kannada,
@@ -228,7 +227,7 @@ new version stays on your clipboard and Blip says so (Ctrl+Z undoes in most apps
 
 ## AI service
 
-Blip thinks with **Claude** unless you pick another under **AI service** in its menu. Each
+Blip thinks with **Claude** unless you pick another under **Settings → AI service** in its menu. Each
 one runs through its own command-line tool and your own sign-in, and counts against that
 plan. The choice covers Blip's lines, rewrites, understanding free-form requests, copied
 text, screen questions and chat. Where this README says Claude for those, read the
@@ -326,7 +325,7 @@ against your Claude usage. A message you send from the Claude app uses the model
 Improve any text without pasting it into a chat:
 
 1. Copy your draft (Ctrl+C) from anywhere.
-2. Press **Ctrl+Alt+I**, or right-click Blip → **Rewrite copied text** and pick a style:
+2. Press **Ctrl+Alt+I**, or right-click Blip → **Copied text → Rewrite it** and pick a style:
    Improve it or Fix grammar only. For anything else, such as shorter or friendlier, use
    **Chat** (below).
 3. Blip types on its laptop for a few seconds, then puts the rewrite on your clipboard.
@@ -340,7 +339,7 @@ original back on the clipboard).
 Blip rewrites its latest version to match, remembering your earlier feedback, and puts the
 new one on your clipboard. Every version stays in the chat. You can also edit the newest one
 by hand: **Copy latest** copies it, and your next feedback builds on your edits. Reopen the
-chat from **Rewrite copied text → Open the draft chat**. A new rewrite starts a new chat,
+chat from **Copied text → Rewrite it → Open the draft chat**. A new rewrite starts a new chat,
 and quitting Blip forgets it.
 
 Nothing is sent to Claude until you ask. Each rewrite or piece of feedback is one Claude
@@ -373,16 +372,16 @@ Every 25–70 seconds it does something on its own:
 - **Rides a skateboard** across the screen
 - **Takes a corner break**: strolls to a bottom corner, sits with its back against the
   screen's edge and dozes (Zzz, wakes if your mouse comes near) or thinks, then gets up
-  (also in **Skills → Take a corner break**)
-- **Moonwalks**: faces one way and glides the other, up on its toes (also in **Skills → Moonwalk**)
+  (also in **Fun → Skills → Take a corner break**)
+- **Moonwalks**: faces one way and glides the other, up on its toes (also in **Fun → Skills → Moonwalk**)
 - **Pulls a face** (heart eyes, a wink, a scowl, tears...) and sometimes explains it
 
-Tick **Quiet mode** in the right-click menu to stop the random antics.
+Tick **Settings → Quiet mode** in the right-click menu to stop the random antics.
 
 ## Skills: add your own moves
 
 Blip can learn new dances, moves and routines without an update. Each one is a small JSON
-file: drop it in `my_skills` (right-click Blip, **Skills**, **Open my skills folder**) and
+file: drop it in `my_skills` (right-click Blip, **Fun**, **Skills**, **Open my skills folder**) and
 Blip picks it up while running. It comes with **Skipping** (ten turns of a skipping
 rope), **The Robot**, **Disco**, **Floss**, **Big wave** and **Stretch break**. A skill can run from the menu, at random, on a timer, at
 a time of day or when Claude Code finishes. Skills are data, never code.
@@ -407,7 +406,7 @@ The download is checked before anything is replaced, and the old files are kept 
 fast-forwards it to the release tag instead, but only when it's on `main` with no changes
 of yours. Otherwise it just tells you a new version is out, with a link to what's new.
 
-Right-click Blip → **Updates** shows the version, turns **Update automatically** off or on
+Right-click Blip → **Settings → Updates** shows the version, turns **Update automatically** off or on
 and has **Check for updates now**.
 
 **Making a release:** bump `VERSION` near the top of `blip.pyw`, merge it, then publish a
@@ -449,7 +448,7 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 
 ## Claude Code
 
-Right-click Blip → **Claude Code** → **Connected to Claude Code**. This works for Claude
+Right-click Blip → **Settings → Claude Code** → **Connected to Claude Code**. This works for Claude
 Code in the terminal and in the desktop app (both read the same settings). Once connected:
 
 - **Working:** while Claude works on your prompt, Blip types on its laptop.
@@ -467,7 +466,7 @@ walks in through a door at the nearer corner. A clone sits beside Blip typing on
 it's been working. When its session needs you, the clone waves its phone. When the
 session finishes, the clone tells you, hangs around for a few seconds, then walks out
 through a door at the nearer corner. Right-click a clone to send it home early. Turn the feature off
-with **Claude Code → A mini Blip for each extra session**; Blip then reports every
+with **Settings → Claude Code → A mini Blip for each extra session**; Blip then reports every
 session itself.
 
 The same menu has **Show alerts** (mute without disconnecting) and **Help and test

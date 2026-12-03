@@ -190,8 +190,7 @@ class Improver:
                 "select_tone": self.select_tone.get(),
                 "select_language": self.select_language.get()}
 
-    def improve_menu(self, menu, submenu, heading):
-        items = submenu()
+    def improve_menu(self, items, heading):
         items.add_checkbutton(label="Offer help with text I select",
                               variable=self.select_offer)
         items.add_separator()
@@ -216,7 +215,6 @@ class Improver:
         languages.configure(postcommand=fill)
         fill()
         items.add_cascade(label="Translate into", menu=languages)
-        menu.add_cascade(label="Selected text", menu=items)
 
     def choose_language(self):
         """Type any language to make it the default for translating."""
