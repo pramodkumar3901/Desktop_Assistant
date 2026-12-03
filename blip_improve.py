@@ -1,5 +1,8 @@
-"""Improve what you've selected: a small button beside the text, then Keep, Change or
-Revert. While it's there, Blip stays put and looks at your text.
+"""Help with what you've selected, with a small button beside the text.
+
+Where you can type, it's Improve: the text is rewritten in English and put in place,
+with Keep, Change or Revert. Where you can only read, it's Translate: the translation
+is shown to you and the page is left alone. Meanwhile Blip looks at your text.
 
 `Improver` is mixed into the main Blip in blip.pyw. blip_select does the looking and
 the pasting; nothing is sent to the AI service until you click Improve."""
@@ -46,13 +49,18 @@ def instruction_for(mode, language):
     if mode == TRANSLATE:
         return (f"Translate the draft into {language}. This replaces any rule about "
                 "keeping the author's language. Keep the meaning, tone, names, numbers, "
-                f"links and line breaks. If it is already in {language}, only fix its "
-                "mistakes.")
-    return TONES[mode][1]
+                f"links and line breaks. If it is already in {language}, reply with it "
+                "exactly as it is.")
+    return TONES[mode][1] + ENGLISH
 
 
 def name_for(mode, language):
     return language if mode == TRANSLATE else TONES[mode][0]
+
+
+ENGLISH = (" Write the result in English. If the draft is in another language, put it "
+           "into natural English as you rewrite it; this replaces any rule about keeping "
+           "the author's language.")
 PART_ONLY = (" This may be only part of a longer text, so don't add a greeting, sign-off "
              "or anything else that isn't in it.")
 # Seconds each stage stays up if you leave it alone. Pointing at it stops the clock.
@@ -163,8 +171,7 @@ class Improver:
         self.improve_log = log
         self.rewrite = rewrite
         tone = settings.get("select_tone")
-        self.select_tone = tk.StringVar(
-            value=tone if tone in TONES or tone == TRANSLATE else DEFAULT_TONE)
+        self.select_tone = tk.StringVar(value=tone if tone in TONES else DEFAULT_TONE)
         language = tidy_language(settings.get("select_language", ""))
         self.select_language = tk.StringVar(value=language or DEFAULT_LANGUAGE)
         self.language_box = None
@@ -185,16 +192,16 @@ class Improver:
 
     def improve_menu(self, menu, submenu, heading):
         items = submenu()
-        items.add_checkbutton(label="Offer to improve text I select",
+        items.add_checkbutton(label="Offer help with text I select",
                               variable=self.select_offer)
         items.add_separator()
-        items.add_command(label="Default button", state="disabled", font=heading)
+        items.add_command(label="Where you type: Improve, in English", state="disabled",
+                          font=heading)
         for key, (label, _) in TONES.items():
-            items.add_radiobutton(label=f"Improve: {label}", value=key,
-                                  variable=self.select_tone)
-        items.add_radiobutton(label="Translate", value=TRANSLATE,
-                              variable=self.select_tone)
+            items.add_radiobutton(label=label, value=key, variable=self.select_tone)
         items.add_separator()
+        items.add_command(label="Where you read: Translate", state="disabled",
+                          font=heading)
         languages = tk.Menu(items, tearoff=0, font=items.cget("font"))
 
         def fill():  # rebuilt as it opens, so a language you typed is listed too
@@ -208,7 +215,7 @@ class Improver:
                                   command=self.choose_language)
         languages.configure(postcommand=fill)
         fill()
-        items.add_cascade(label="Translate to", menu=languages)
+        items.add_cascade(label="Translate into", menu=languages)
         menu.add_cascade(label="Selected text", menu=items)
 
     def choose_language(self):
@@ -240,7 +247,7 @@ class Improver:
     def attending(self):
         """The selection Blip should be standing still and looking at, or None."""
         job = self.parent is None and getattr(self, "improving", None)
-        return job if job and job["watch"] else None
+        return job if job and job["watch"] and not self.focusing() else None
 
     def attention_point(self):
         """Where on the screen Blip should look, or None."""
@@ -266,6 +273,8 @@ class Improver:
 
     def settle_down(self):
         """Stop whatever Blip was doing, and notice the text."""
+        if self.focusing():
+            return  # it stays quietly in its corner
         if self.skill:
             self.stop_skill()
         if self.act not in (None, "wait", "download"):
@@ -284,7 +293,8 @@ class Improver:
         self.close_improve(release=False)
         self.improving = {"selection": selection, "near": self.near_for(selection),
                           "stage": "offer", "until": 0.0, "watch": True, "left": False,
-                          "tone": self.select_tone.get(),
+                          "tone": self.select_tone.get() if selection.editable
+                          else TRANSLATE,
                           "language": self.select_language.get(), "result": None,
                           "written": False, "asked": 0, "feedback": []}
         self.settle_down()
@@ -299,16 +309,13 @@ class Improver:
         tone = name_for(job["tone"], job["language"])
         rows, title, text, body = [], None, message, None
         if stage == "offer":
-            usual = self.select_tone.get()
-            improve = usual if usual in TONES else DEFAULT_TONE
-            note = "" if improve == DEFAULT_TONE else f" ({TONES[improve][0].lower()})"
-            buttons = [("✨ Improve" + note, lambda: self.improve_now(improve)),
-                       (f"Translate to {job['language']}",
-                        lambda: self.improve_now(TRANSLATE))]
-            if usual == TRANSLATE:
-                buttons.reverse()  # your default comes first, and stands out
-            rows = [[(label, action, i == 0) for i, (label, action) in enumerate(buttons)]
-                    + [("×", self.close_improve, False)]]
+            if job["selection"].editable:
+                note = "" if job["tone"] == DEFAULT_TONE else f" ({tone.lower()})"
+                label = "\u2728 Improve" + note
+            else:
+                label = f"Translate to {job['language']}"
+            rows = [[(label, self.improve_now, True),
+                     ("\u00d7", self.close_improve, False)]]
         elif stage == "busy":
             if job["tone"] == TRANSLATE:
                 text = f"Translating to {job['language']}…"
@@ -325,19 +332,21 @@ class Improver:
             title = "CHANGE IT TO"
             rows = [[(label, lambda k=key: self.retone(k), key == job["tone"])
                      for key, (label, _) in TONES.items()],
-                    [(f"Translate to {job['language']}",
-                      lambda: self.retone(TRANSLATE), job["tone"] == TRANSLATE),
-                     ("Other language…", self.type_language, False)],
-                    [("Type what to change…", self.type_feedback, False),
+                    [("Type what to change\u2026", self.type_feedback, False),
                      ("Back", self.menu_back, False)]]
         elif stage == "suggest":
-            title = f"SUGGESTION · {tone.upper()}"
+            translated = job["tone"] == TRANSLATE
+            title = (f"TRANSLATION \u00b7 {tone.upper()}" if translated
+                     else f"SUGGESTION \u00b7 {tone.upper()}")
             body = job["result"].strip()
             if len(body) > PREVIEW_CHARS:
-                body = body[:PREVIEW_CHARS - 1].rstrip() + "…"
-            rows = [[("Copy", self.copy_suggestion, True),
-                     ("Change", self.change_menu, False),
-                     ("Close", self.close_improve, False)]]
+                body = body[:PREVIEW_CHARS - 1].rstrip() + "\u2026"
+            second = (("Other language\u2026", self.type_language, False) if translated
+                      else ("Change", self.change_menu, False))
+            row = [("Copy", self.copy_suggestion, True), second]
+            if translated and len(job["result"].strip()) > PREVIEW_CHARS:
+                row.append(("Read it all", self.read_all, False))
+            rows = [row + [("Close", self.close_improve, False)]]
         elif stage == "error":
             rows = job.get("error_rows") or [[("Close", self.close_improve, False)]]
         self.pill.show(job["near"], self.area_at(job["near"]), self.upx, text, body,
@@ -368,12 +377,10 @@ class Improver:
 
     # -- asking for the rewrite
 
-    def improve_now(self, mode=None):
+    def improve_now(self):
         job = self.improving
         if not job or job["stage"] not in ("offer", "error"):
             return
-        if mode:
-            job["tone"] = mode
         self.watcher.hold(job["selection"].number)
         self.ask_rewrite()
 
@@ -423,6 +430,10 @@ class Improver:
         head = old[:len(old) - len(old.lstrip())]
         tail = old[len(old.rstrip()):]
         job["result"] = head + result.strip() + tail
+        if job["tone"] == TRANSLATE and result.strip() == old.strip():
+            self.show_stage("note", f"It's already in {job['language']}.")
+            job["watch"] = False
+            return
         if not job["selection"].editable or job["left"] and not job["written"]:
             self.show_stage("suggest")
             return
@@ -496,17 +507,15 @@ class Improver:
             self.type_box("WHAT SHOULD CHANGE?", self.ask_rewrite)
 
     def type_language(self):
-        """Translate this one into any language; your default stays as it is."""
+        """Translate this one into another language; your usual one stays as it is."""
         job = self.improving
         if not job:
             return
 
         def translate(message):
-            language = tidy_language(message)
-            if language:
-                job["language"] = language
-                job["tone"], job["feedback"] = TRANSLATE, []
-                self.ask_rewrite()
+            job["language"] = tidy_language(message)
+            job["result"] = None
+            self.ask_rewrite()
         self.type_box("TRANSLATE TO WHICH LANGUAGE?", translate,
                       lambda message: bool(tidy_language(message)))
 
@@ -524,10 +533,17 @@ class Improver:
                 then(message)
             return True
 
+        back = job["stage"]
+
         def closed(_left):
             self.feedback_box = None
             if self.improving is job and job["stage"] == "typing":
-                self.show_stage(job.get("before_menu", "done"))
+                if back == "menu":
+                    self.show_stage(job.get("before_menu", "done"))
+                elif job["result"] is None:  # a new language that never came back
+                    self.close_improve()
+                else:
+                    self.show_stage(back)
         self.pill.hide()
         job["stage"], job["until"] = "typing", None
         self.feedback_box = blip_chat.AskBox(self.root, colors, fonts, self.upx(250), "",
@@ -536,6 +552,14 @@ class Improver:
         area = self.area_at(job["near"])
         self.feedback_box.place((x1 + x2) // 2, int(y2 + self.upx(130)), area)
         self.feedback_box.focus()
+
+    def read_all(self):
+        """A long translation, in a window you can scroll."""
+        job = self.improving
+        if job:
+            result, language = job["result"].strip(), job["language"]
+            self.close_improve()
+            self.open_text(f"In {language}", result)
 
     def copy_suggestion(self):
         job = self.improving

@@ -27,6 +27,7 @@ MIN_CHARS = 12          # shorter selections, such as one word, are ignored
 MIN_WORDS = 2
 MIN_UNSPACED = 4        # characters, where words aren't spaced
 MAX_CHARS = 6000
+CLIMB = 30              # how far up from the focused item to look for the text
 PASTE_WAIT = 3.0        # how long an app gets to show the pasted text
 
 # Never offered in these: pasting could run a command, or the text is a secret.
@@ -383,7 +384,7 @@ def read_selection(automation, number, point=None, window=None):
             element = look()
         except OSError:
             continue
-        for _ in range(4):  # the text may belong to a parent of what has the focus
+        for _ in range(CLIMB):  # the text may belong to a parent far above
             if element is None:
                 break
             candidates.append(element)
@@ -708,7 +709,10 @@ class Watcher:
             self.drop()
         else:
             rect = bounds(chosen.rects())
-            if rect != self.current.rect:  # scrolled or moved
+            if self.current.rect is None:
+                # Chrome and Edge can give the text before they know where it is.
+                self.current.rect = rect
+            elif rect != self.current.rect:  # scrolled or moved
                 self.drop()
 
     def obey(self, command):
