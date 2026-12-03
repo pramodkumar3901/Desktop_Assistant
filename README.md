@@ -428,7 +428,7 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 **Settings > Dialogue language** switches Blip's chatter between English and Malayalam:
 jokes, thoughts, reactions, greetings, the built-in skills' lines and the lines the AI
 writes. Menus, buttons, errors, chat and alert details stay in English. The built-in
-Malayalam lines are in `blip_malayalam.py`.
+Malayalam lines are in `blip_malayalam.py`. Malayalam cards stay up 2 seconds longer.
 
 Malayalam lines the AI writes are also saved in `blip_lines_ml.json` (up to 100 of each
 kind) and reused when the AI can't be reached.
