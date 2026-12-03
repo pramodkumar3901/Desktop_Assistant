@@ -12,6 +12,7 @@ from pathlib import Path
 # you don't like from this file (with Blip stopped), or the file to start over.
 SAVED_FILE = Path(__file__).with_name("blip_lines_ml.json")
 SAVED_PER_KIND = 100     # the oldest make room for new ones
+EXTRA_SECONDS = 2        # Malayalam takes longer to read, so its cards stay longer
 
 LANGUAGES = [("en", "English"), ("ml", "മലയാളം (Malayalam)")]
 on = False  # shared by Blip, its clones and the line writer

@@ -65,7 +65,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.13.0"
+VERSION = "1.13.1"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -1898,6 +1898,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.card_size = (width, card_h)
         self.bubble_size = (width + px(4), card_h + px(7) + px(4))
         c.config(width=self.bubble_size[0], height=self.bubble_size[1])
+        if ml.has_malayalam(text):
+            seconds += ml.EXTRA_SECONDS
         self.bubble_until = now + seconds
         self.bubble_shown_at = now
         self.talk_until = now + min(2.5, 0.6 + len(text) * 0.03)
@@ -3024,6 +3026,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             buttons = [(link[0], lambda u=link[1]: webbrowser.open(u))] if link else ()
             self.say(line, seconds=max(seconds, 12) if link else seconds,
                      buttons=buttons, tag=run["skill"].name)
+            if ml.has_malayalam(line):
+                seconds += ml.EXTRA_SECONDS  # the step lasts as long as its card
         elif kind == "mood":
             seconds = seconds or 2.0
             self.mood(value, seconds)
