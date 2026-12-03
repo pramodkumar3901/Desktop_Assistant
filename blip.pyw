@@ -42,6 +42,7 @@ import blip_improve
 import blip_providers
 import blip_session
 import blip_skills
+import blip_windows
 
 LINES_PER_KIND = 4
 REACTION_LINES = 3       # per reaction (after a moonwalk, a landing...): heard less often
@@ -51,6 +52,12 @@ LINE_MAX_AGE = 60 * 60   # lines mention the time of day, so don't keep them for
 RETRY_AFTER = 60         # after a failed call, don't refill in the background this long
 BACKGROUND_GAP = 10 * 60 # antics alone never ask Claude more often than this
 ANTIC_GAP = (25, 70)     # seconds between random antics
+ACTIVE_FOR = 120         # you count as working this long after a key or mouse move
+CALM_REST = (30, 90)     # while you work: long rests...
+CALM_WALK = (1.5, 4)     # ...short strolls
+CALM_ANTICS = 4          # ...and antics this many times rarer
+SCREEN_SETTLE = 3        # seconds on a screen before Blip counts it as yours
+PUT_HERE_FOR = 600       # dragged or called to a screen, it stays this long
 LOG_FILE = Path(__file__).with_name("blip.log")
 ICON_FILE = Path(__file__).with_name("blip.ico")
 SKILLS_DIR = Path(__file__).with_name("skills")        # the skills that come with Blip
@@ -60,7 +67,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -367,6 +374,7 @@ EYE_GLOW = "#12606d"
 FOCUS_EYE = "#ffb020"       # amber eyes: in focus, not to be disturbed
 FOCUS_GLOW = "#7a4306"
 CORNER_SPEED = 240          # how briskly it walks to its corner, px/s at 100%
+LEAVE_SPEED = 360           # a quicker walk, not a run, when it moves to your other screen
 ACCENT = "#ff9f1c"
 ACCENT_DIM = "#8a5a1e"
 GLITCH_COLORS = ("#ff4fd8", "#5ff3ff", "#d7ff3f")
@@ -1138,6 +1146,12 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.aside_to = None     # where it's heading to get out of your way
         self.corner = 0          # focus time: its corner, -1 left or 1 right
         self.seat = 0.0          # focus time: 0 standing .. 1 sat against that corner
+        self.working = False     # you're at the keyboard or mouse
+        self.user_screen = None  # the screen you're working on
+        self.screen_seen = (None, 0.0)  # a screen you may be moving to, and since when
+        self.pointer_last, self.pointer_moved_at = None, 0.0
+        self.next_user_look = 0.0
+        self.put_until = 0.0     # you put it here: don't move away yet
         self.vault = None        # a jump over the typing cursor, while it happens
         self.pointer_since = None  # since when the mouse has been on it
         self.caret = parent.caret if parent else blip_caret.CaretWatcher(log)
@@ -1185,6 +1199,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.next_swap = time.time() + random.uniform(*ROTATE_EVERY)
             self.quiet = tk.BooleanVar(value=bool(settings.get("quiet", False)))
             self.claude_alerts = tk.BooleanVar(value=bool(settings.get("claude_alerts", True)))
+            self.stay_clear = tk.BooleanVar(value=bool(settings.get("stay_clear", True)))
+            self.stay_clear.trace_add("write", lambda *_: self.save())
             self.quiet.trace_add("write", lambda *_: self.save())
             self.claude_alerts.trace_add("write", lambda *_: self.save())
             # Feature flag: a small clone for each extra Claude Code session at once.
@@ -1280,28 +1296,29 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.fill_menu(self.tray_menu, root)
 
     def fill_menu(self, menu, root):
-        """Grouped: do something / Claude Code / Blip itself."""
+        """Only the everyday things on top; the rest is grouped into submenus."""
         font, heading = self.menu_font, self.menu_heading  # sized per screen
 
-        def submenu():
-            return tk.Menu(menu, tearoff=0, font=font)
+        def submenu(parent, label):
+            items = tk.Menu(parent, tearoff=0, font=font)
+            parent.add_cascade(label=label, menu=items)
+            return items
 
-        # 1. Things Blip does for you
-        menu.add_command(label="Ask Blip…", command=self.open_ask)
-        self.assistant_menu(menu, submenu)
+        menu.add_command(label="Ask Blip\u2026", command=self.open_ask)
+        menu.add_command(label="Ask about my screen\u2026", command=self.start_screen,
+                         accelerator="Ctrl+Alt+S")
         menu.add_separator()
-        chat = submenu()
+
+        chat = submenu(menu, "Chat")
         chat.add_command(label="Show the last reply", command=self.show_reply)
-        chat.add_command(label="Open in the Claude app", command=self.open_chat_in_claude)
         chat.add_command(label="New chat", command=self.new_chat)
-        chat.add_command(label="Choose the folder for tasks…", command=self.choose_folder)
-        menu.add_cascade(label="Chat", menu=chat)
-        brains = submenu()
-        for key, brain in blip_providers.PROVIDERS.items():
-            brains.add_radiobutton(label=brain.label, value=key, variable=self.brain_var,
-                                   command=lambda k=key: self.pick_brain(k))
-        menu.add_cascade(label="AI service", menu=brains)
-        drafts = submenu()
+        chat.add_command(label="Open in the Claude app", command=self.open_chat_in_claude)
+        chat.add_command(label="Choose the folder for tasks\u2026", command=self.choose_folder)
+
+        copied = submenu(menu, "Copied text")
+        self.clip_menu(copied)
+        copied.add_separator()
+        drafts = submenu(copied, "Rewrite it")
         for key, (label, _) in DRAFT_STYLES.items():
             drafts.add_command(label=label, command=lambda k=key: self.start_draft(k))
         drafts.add_separator()
@@ -1309,40 +1326,48 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         drafts.add_command(label="Undo last rewrite", command=self.undo_draft)
         drafts.add_command(label=f"Tip: copy text, then press {DRAFT_HOTKEY_LABEL}",
                            state="disabled")
-        menu.add_cascade(label="Rewrite copied text", menu=drafts)
-        self.improve_menu(menu, submenu, heading)
-        menu.add_command(label="Say something", command=self.say_something)
-        skills = submenu()
+
+        self.assistant_menu(submenu(menu, "My day"))
+        self.focus_menu(submenu(menu, "Focus"))
+        menu.add_separator()
+
+        fun = submenu(menu, "Fun")
+        fun.add_command(label="Say something", command=self.say_something)
+        skills = submenu(fun, "Skills")
         skills.configure(postcommand=lambda m=skills: self.fill_skills(m))
         self.fill_skills(skills)
-        menu.add_cascade(label="Skills", menu=skills)
-        menu.add_separator()
-        # 2. Claude Code
-        claude = submenu()
+
+        settings = submenu(menu, "Settings")
+        brains = submenu(settings, "AI service")
+        for key, brain in blip_providers.PROVIDERS.items():
+            brains.add_radiobutton(label=brain.label, value=key, variable=self.brain_var,
+                                   command=lambda k=key: self.pick_brain(k))
+        self.improve_menu(submenu(settings, "Selected text"), heading)
+        claude = submenu(settings, "Claude Code")
         claude.add_checkbutton(label="Connected to Claude Code", variable=self.connected)
         claude.add_checkbutton(label="Show alerts", variable=self.claude_alerts)
         claude.add_checkbutton(label="A mini Blip for each extra session",
                                variable=self.clones_on)
         claude.add_separator()
         claude.add_command(label="Help and test alert", command=self.explain_claude)
-        menu.add_cascade(label="Claude Code", menu=claude)
-        menu.add_separator()
-        # 3. Blip itself
-        look = submenu()
-        look.add_command(label="Size", state="disabled", font=heading)
+        size = submenu(settings, "Size")
         for key, label in SIZES:
-            look.add_radiobutton(label=label, value=key, variable=self.size_var)
-        menu.add_cascade(label="Look", menu=look)
-        updates = submenu()
+            size.add_radiobutton(label=label, value=key, variable=self.size_var)
+        settings.add_separator()
+        settings.add_checkbutton(label="Stay out of my way while I work",
+                                 variable=self.stay_clear)
+        settings.add_checkbutton(label="Quiet mode (no random antics)", variable=self.quiet)
+        settings.add_checkbutton(label="Morning briefing and wrap-up",
+                                 variable=self.daily_briefing)
+        settings.add_checkbutton(label="Wait while I'm busy or away",
+                                 variable=self.good_timing)
+        settings.add_separator()
+        updates = submenu(settings, "Updates")
         updates.add_command(label=f"Blip version {VERSION}", state="disabled", font=heading)
         updates.add_checkbutton(label="Update automatically", variable=self.auto_update)
         updates.add_command(label="Check for updates now", command=self.check_updates)
-        menu.add_cascade(label="Updates", menu=updates)
-        menu.add_checkbutton(label="Quiet mode (no random antics)", variable=self.quiet)
-        menu.add_checkbutton(label="Morning briefing and wrap-up",
-                             variable=self.daily_briefing)
-        menu.add_checkbutton(label="Wait while I'm busy or away",
-                             variable=self.good_timing)
+
+        menu.add_separator()
         menu.add_command(label="Bye, Blip (quit)", command=self.quit)
 
     # -- which AI service Blip thinks with
@@ -1541,7 +1566,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.open_ask()
 
     def save(self):
-        save_settings({"quiet": self.quiet.get(),
+        save_settings({"quiet": self.quiet.get(), "stay_clear": self.stay_clear.get(),
                        "claude_alerts": self.claude_alerts.get(), "size": self.size,
                        "session_clones": self.clones_on.get(),
                        "auto_update": self.auto_update.get(),
@@ -1599,6 +1624,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         if self.door:
             return
         dragged, self.press, self.dragging = self.dragging, None, False
+        if dragged:
+            self.put_until = time.time() + PUT_HERE_FOR
         if not dragged:
             self.on_click(event)
             return
@@ -2741,6 +2768,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.menu_open = False
 
     def find_me(self):
+        self.put_until = time.time() + PUT_HERE_FOR
         if self.hidden:
             self.toggle_hidden()
         elif not self.door:
@@ -3414,7 +3442,76 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.step = self.gait * 2 * math.pi
         return self.act is None
 
+    def watch_user(self, now):
+        """Whether you're working, and on which screen: where the mouse is moving,
+        otherwise the window you're typing in."""
+        if now < self.next_user_look:
+            return
+        self.next_user_look = now + 0.5
+        if self.parent or not self.stay_clear.get():
+            self.working, self.user_screen = False, None
+            return
+        self.working = blip_windows.idle_seconds() < ACTIVE_FOR
+        pointer = self.root.winfo_pointerxy()
+        if pointer != self.pointer_last:
+            if self.pointer_last is not None:
+                self.pointer_moved_at = now
+            self.pointer_last = pointer
+        point = pointer if now - self.pointer_moved_at < 5 \
+            else blip_windows.front_window_centre()
+        seen = self.screen_at(*point) if point else None
+        if seen is None:
+            return
+        if seen != self.screen_seen[0]:
+            self.screen_seen = (seen, now)
+        if self.user_screen is None or now - self.screen_seen[1] >= SCREEN_SETTLE:
+            self.user_screen = seen
+
+    def yours(self, index):
+        """True if that screen is the one to keep off."""
+        return self.working and index == self.user_screen
+
+    def move_away(self, now):
+        """Blip is on the screen you're working on and there's another: go there.
+        True or False (walking or not) while leaving, None if there's nothing to do."""
+        if not self.yours(self.screen) or len(self.screens) < 2 or now < self.put_until \
+                or self.watching or self.attending() or self.bubble_until or self.menu_open \
+                or self.ask_box or self.jump_started is not None \
+                or self.act not in (None, "wait", "download", "lean", "nap", "skate", "skip"):
+            return None
+
+        def centre(index):
+            left, top, right, bottom = self.screens[index]["rect"]
+            return (left + right) / 2, (top + bottom) / 2
+
+        here = centre(self.screen)
+        target = min((i for i in range(len(self.screens)) if i != self.user_screen),
+                     key=lambda i: math.dist(here, centre(i)))
+        going = 1 if centre(target)[0] >= here[0] else -1
+        if self.skill:
+            self.stop_skill()
+        if self.act not in (None, "wait", "download"):
+            self.act, self.lean = None, None
+        self.seat, self.corner = 0.0, 0
+        self.direction = going
+        self.mode, self.mode_until = "walk", now + 4  # and a few steps further off
+        self.next_antic = max(self.next_antic, now + 10)
+        if self.neighbour(going) == target:  # side by side: walk to that edge first
+            left, _, right, _ = self.area()
+            end = float(left if going < 0 else right - self.w)
+            step = LEAVE_SPEED * self.s * self.FRAME_MS / 1000
+            if abs(end - self.x) > step:
+                self.x += step if end > self.x else -step
+                self.gait = (self.gait + min(step / (2 * STRIDE * self.s), 0.09)) % 1
+                self.step = self.gait * 2 * math.pi
+                return self.act is None
+        self.start_leap(target, going)
+        return False
+
     def move(self, now):
+        self.watch_user(now)
+        if self.working:  # antics come round more slowly while you work
+            self.next_antic += self.FRAME_MS / 1000 * (1 - 1 / CALM_ANTICS)
         if self.vault:
             self.vault_step(now)
             return False
@@ -3426,6 +3523,10 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         grounded = not (self.dragging or self.air > 0 or self.leap or self.chute or self.vx)
         if not grounded:
             self.seat = 0.0
+        else:
+            leaving = self.move_away(now)
+            if leaving is not None:
+                return leaving
         if self.focusing():
             if grounded:
                 return self.keep_to_corner(now)
@@ -3437,9 +3538,11 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.corner = 0
         if now > self.mode_until:
             if self.mode == "walk":
-                self.mode, self.mode_until = "rest", now + random.uniform(1.5, 4)
+                rest = CALM_REST if self.working else (1.5, 4)
+                self.mode, self.mode_until = "rest", now + random.uniform(*rest)
             else:
-                self.mode, self.mode_until = "walk", now + random.uniform(4, 12)
+                walk = CALM_WALK if self.working else (4, 12)
+                self.mode, self.mode_until = "walk", now + random.uniform(*walk)
                 if random.random() < 0.4:
                     self.direction *= -1
         if self.leap:
@@ -3493,6 +3596,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
                 return walking
             moving = walking or self.act == "skate"
             target = self.neighbour(going) if moving else None
+            if target is not None and self.yours(target):
+                target = None  # you're over there: turn back
             if target is not None:
                 self.start_leap(target, going)  # over the border to the next screen
                 return False

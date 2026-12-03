@@ -61,24 +61,23 @@ class Assistant:
         return {"good_timing": self.good_timing.get(),
                 "daily_briefing": self.daily_briefing.get()}
 
-    def assistant_menu(self, menu, submenu):
+    def assistant_menu(self, menu):
         menu.add_command(label="My stuff\u2026", command=self.show_stuff)
         menu.add_command(label="Today's briefing", command=self.show_briefing)
         menu.add_command(label="Wrap up my day", command=self.show_wrapup)
-        focus = submenu()
+
+    def focus_menu(self, menu):
         for minutes in (25, 45, 60):
-            focus.add_command(label=f"{minutes} minutes",
-                              command=lambda m=minutes: self.start_focus(m))
-        focus.add_command(label="Stop focusing", command=self.stop_focus)
-        menu.add_cascade(label="Focus", menu=focus)
-        copied = submenu()
+            menu.add_command(label=f"{minutes} minutes",
+                             command=lambda m=minutes: self.start_focus(m))
+        menu.add_separator()
+        menu.add_command(label="Stop focusing", command=self.stop_focus)
+
+    def clip_menu(self, menu):
         for label, kind in (("Summarize it", "summarize"), ("Explain it", "explain"),
                             ("Translate it to English", "translate"),
                             ("Draft a reply", "reply"), ("Make tasks from it", "tasks")):
-            copied.add_command(label=label, command=lambda k=kind: self.start_clip(k))
-        menu.add_cascade(label="Help with copied text", menu=copied)
-        menu.add_command(label="Ask about my screen\u2026", command=self.start_screen,
-                         accelerator="Ctrl+Alt+S")
+            menu.add_command(label=label, command=lambda k=kind: self.start_clip(k))
 
     def card(self, text, tag="Blip", buttons=(), detail=None, seconds=None, owner=None):
         if seconds is None:
