@@ -41,6 +41,7 @@ import blip_helper
 import blip_improve
 import blip_providers
 import blip_session
+import blip_malayalam as ml
 import blip_skills
 import blip_windows
 
@@ -64,7 +65,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -73,7 +74,7 @@ APP_DIR = Path(__file__).resolve().parent
 UPDATE_NOTE = APP_DIR / "blip_update.json"   # tells the new version it was just installed
 UPDATE_BACKUP = APP_DIR / ".update_backup"
 UPDATE_KEEP = {"blip_settings.json", "blip_alerts.json", "blip.log", "blip_update.json",
-               "blip_recent.json", "blip_data.json"}
+               "blip_recent.json", "blip_data.json", "blip_lines_ml.json"}
 SETTINGS_FILE = Path(__file__).with_name("blip_settings.json")
 # Where Blip tells blip_hook.py how to reach it: a random port and a secret token.
 ALERTS_FILE = Path(__file__).with_name("blip_alerts.json")
@@ -421,7 +422,7 @@ def fetch_lines(recent=()):
         f"It is {time.strftime('%A, %H:%M')} for the person. {humour_brief()}\n"
         f"Write exactly {LINES_PER_KIND} different lines for each of these keys:\n{wanted}\n"
         f"And exactly {REACTION_LINES} different lines for each of these reactions:\n{reacts}\n"
-        f"{avoid}"
+        f"{avoid}{ml.PROMPT if ml.on else ''}\n"
         "Reply with only a JSON object mapping each key to an array of strings."
     )
     return parse_lines(blip_providers.current().ask(prompt, SYSTEM_PROMPT, timeout=150))
@@ -546,8 +547,14 @@ class Lines:
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
+        asked = ml.on
         try:
-            self.results.put((self.fetch(list(self.recent)), None))
+            fresh = self.fetch(list(self.recent))
+            if ml.on != asked:
+                fresh = self.fetch(list(self.recent))  # the language changed meanwhile
+            if ml.on:
+                ml.keep(fresh)
+            self.results.put((fresh, None))
         except Exception as error:  # anything wrong must reach the bubble and log
             log.exception("could not get lines from Claude")
             self.results.put((None, error))
@@ -1173,6 +1180,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         family = ("Segoe UI Variable Text" if "Segoe UI Variable Text" in tkfont.families()
                   else "Segoe UI")
         self.bubble_font = tkfont.Font(family=family, size=11)
+        self.malayalam_font = tkfont.Font(family="Nirmala UI", size=12)
         self.button_font = tkfont.Font(family=family, size=9, weight="bold")
         self.tag_font = tkfont.Font(family=family, size=8, weight="bold")
         self.detail_font = tkfont.Font(family=family, size=10, slant="italic")
@@ -1207,6 +1215,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.connected = tk.BooleanVar(value=claude_connected())
             self.syncing = False
             self.connected.trace_add("write", lambda *_: self.syncing or self.set_connected())
+            self.language_var = tk.StringVar(value=ml.use(settings.get("language")))
             self.size_var = tk.StringVar(value=self.size)
             self.size_var.trace_add("write", lambda *_: self.resize(self.size_var.get()))
             self.hidden = False
@@ -1351,6 +1360,10 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         size = submenu(settings, "Size")
         for key, label in SIZES:
             size.add_radiobutton(label=label, value=key, variable=self.size_var)
+        language = submenu(settings, "Dialogue language")
+        for key, label in ml.LANGUAGES:
+            language.add_radiobutton(label=label, value=key, variable=self.language_var,
+                                     command=self.pick_language)
         settings.add_separator()
         settings.add_checkbutton(label="Stay out of my way while I work",
                                  variable=self.stay_clear)
@@ -1406,6 +1419,15 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.mood("excited", 2)
         self.say(f"Now thinking with {brain.label}.", seconds=5, tag="AI service")
 
+    def pick_language(self):
+        """The language of Blip's chatter. Everything practical stays in English."""
+        ml.use(self.language_var.get())
+        for items in self.lines.stock.values():
+            items.clear()  # written in the other language
+        self.save()
+        self.mood("excited", 2)
+        self.say(ml.pick("found", ["English it is!"]), seconds=4)
+
     def toggle_clones(self):
         self.save()
         if not self.clones_on.get():
@@ -1438,6 +1460,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             font.configure(size=-max(least, round(points * scale * 96 / 72)))
 
         for font, points in ((self.bubble_font, 8.5), (self.button_font, 7.5),
+                             (self.malayalam_font, 9.5),
                              (self.tag_font, 6), (self.detail_font, 8),
                              (self.chat_font, 8.5),
                              (self.menu_font, 10), (self.menu_heading, 9)):
@@ -1573,6 +1596,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
                        "chat_folder": self.chat_dir,
                        "skills_off": sorted(self.skills_off),
                        "provider": blip_providers.current().key,
+                       "language": "ml" if ml.on else "en",
                        "models": self.models,
                        **self.assistant_settings(), **self.improve_settings()})
 
@@ -1783,12 +1807,12 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
     def react(self, kind, **options):
         """A reaction: Claude's if one is ready, else a built-in one."""
-        self.say(self.lines.take(kind, wait=False) or random.choice(REACTIONS[kind][1]),
+        self.say(self.lines.take(kind, wait=False) or ml.pick(kind, REACTIONS[kind][1]),
                  **options)
 
     def say_kind(self, kind):
         """Say a line nobody asked for: Claude's if one is ready, else a canned one."""
-        self.say(self.lines.take(kind, wait=False) or random.choice(FALLBACK[kind]),
+        self.say(self.lines.take(kind, wait=False) or ml.pick(kind, FALLBACK[kind]),
                  tag=KIND_TAGS.get(kind, "Blip"))
 
     def mood(self, face, seconds):
@@ -1807,10 +1831,13 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         accent = accent or EYE
         c.delete("all")
         self.bubble_actions = {}
+        text, detail = ml.shape(text), detail and ml.shape(detail)
+        # Malayalam strokes are fine, so it gets a slightly larger size.
+        body_font = self.malayalam_font if ml.has_malayalam(text) else self.bubble_font
 
         header = None if tag in PLAIN_TAGS else c.create_text(
             0, 0, text=tag, font=self.tag_font, fill=CARD_MUTED, anchor="nw")
-        body = c.create_text(0, 0, text=text, font=self.bubble_font, fill=CARD_TEXT,
+        body = c.create_text(0, 0, text=text, font=body_font, fill=CARD_TEXT,
                              width=wrap, anchor="nw", justify="left")
         quote = None
         if detail:
@@ -2767,7 +2794,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         elif not self.door:
             self.jump()
             self.mood("excited", 2)
-            self.say(random.choice(["Here I am!", "Right here!", "You called?"]), seconds=3)
+            self.say(ml.pick("found", ["Here I am!", "Right here!", "You called?"]), seconds=3)
 
     def toggle_hidden(self):
         """Hide: walk out through a door. Show: come back in through one."""
@@ -2991,7 +3018,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.pose = value.pose(0.0)
             self.pose["effect"] = value.effect
         elif kind == "say":
-            line = random.choice(value)
+            line = ml.line(random.choice(value))
             seconds = seconds or max(3.5, 2.0 + len(line) * 0.06)
             link = options.get("link")
             buttons = [(link[0], lambda u=link[1]: webbrowser.open(u))] if link else ()
@@ -3136,7 +3163,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         elif name == "nap":
             self.react("nap_done")
         elif name == "emote" and random.random() < 0.6:
-            self.say(random.choice(EMOTES[self.emote_face]))
+            self.say(ml.pick(self.emote_face, EMOTES[self.emote_face]))
         elif name == "skate" and random.random() < 0.6:
             self.mood("happy", 2)
             self.react("skate_done")
@@ -4848,7 +4875,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.wave_until = time.time() + 6
         elif kind == "Stop":
             self.mood("excited", 2.5)
-            self.say(random.choice(FINISHED).format(project=project), seconds=9,
+            self.say(ml.pick("finished", FINISHED).format(project=project), seconds=9,
                      tag=tag, accent=ACCENT)
             self.phone_until = time.time() + 9
 
@@ -4921,7 +4948,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
                 return
             self.jump()
             self.mood("excited", 2.5)
-            self.say(random.choice(CLONE_DONE).format(project=task["project"]),
+            self.say(ml.pick("clone_done", CLONE_DONE).format(project=task["project"]),
                      seconds=CLONE_LINGER - 1, tag=self.task_tag(), accent=ACCENT)
             self.phone_until = now + CLONE_LINGER - 1
         elif kind in ("Notification", "Say"):
@@ -4934,7 +4961,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         if task["state"] != "spawning":
             return  # sent home while it was still walking in
         task["state"], task["since"] = "working", time.time()
-        self.say(random.choice(CLONE_SPLIT).format(project=task["project"]),
+        self.say(ml.pick("clone_split", CLONE_SPLIT).format(project=task["project"]),
                  seconds=4, tag=self.task_tag(), accent=ACCENT)
 
     def retire(self):
@@ -5002,7 +5029,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             kind, line, error = settled
             if self.act == "wait" and not self.drafting and not self.chat_turn:
                 self.act = None
-            if error:
+            if error and ml.on and ml.saved.get(kind):
+                self.say(ml.pick(kind, []), tag=KIND_TAGS.get(kind, "Blip"))
+            elif error:
                 self.mood("sad", 6)
                 self.say(f"My brain ({blip_providers.current().label}) didn't answer. "
                          "Details are in blip.log.", seconds=8)
