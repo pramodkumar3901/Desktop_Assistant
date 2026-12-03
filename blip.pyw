@@ -53,9 +53,6 @@ RETRY_AFTER = 60         # after a failed call, don't refill in the background t
 BACKGROUND_GAP = 10 * 60 # antics alone never ask Claude more often than this
 ANTIC_GAP = (25, 70)     # seconds between random antics
 ACTIVE_FOR = 120         # you count as working this long after a key or mouse move
-CALM_REST = (30, 90)     # while you work: long rests...
-CALM_WALK = (1.5, 4)     # ...short strolls
-CALM_ANTICS = 4          # ...and antics this many times rarer
 SCREEN_SETTLE = 3        # seconds on a screen before Blip counts it as yours
 PUT_HERE_FOR = 600       # dragged or called to a screen, it stays this long
 LOG_FILE = Path(__file__).with_name("blip.log")
@@ -67,7 +64,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -262,6 +259,8 @@ FEEDBACK_KEEP = 10       # how much earlier feedback goes along with a new reque
 # The small header on each speech card.
 KIND_TAGS = {"encourage": "For you", "funny": "Joke", "checkin": "Check-in",
              "thought": "Thought", "glitch": "Oops"}
+# Blip just talking: these cards carry no header, only the words.
+PLAIN_TAGS = {"Blip", *KIND_TAGS.values()}
 SKATE_DONE = ["Did you see that? Tell me you saw that.",
               "Skateboarding: 1. Gravity: 0.",
               "I have no idea how I stopped. Nobody look."]
@@ -334,7 +333,6 @@ FOOT_LIGHT = "#525a76"
 DECK = "#2f3448"
 # Speech card
 CARD = "#141722"
-CARD_GLOSS = "#191d2b"
 CARD_RAISED = "#1f2433"
 CARD_HOVER = "#2a3043"
 CARD_BORDER = "#2b3147"
@@ -1798,19 +1796,20 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
     def say(self, text, seconds=None, buttons=(), tag="Blip", detail=None, accent=None,
             width=190, owner=None):
-        """Show a speech card: a small header, the line, an optional quote, buttons."""
+        """Show a speech card: the line, an optional quote and buttons, under a small
+        header when it's about something (an update, a session, your day)."""
         now = time.time()
         if seconds is None:
             seconds = max(4.0, 2.0 + len(text) * 0.08 + len(detail or "") * 0.03)
         c, px = self.bubble_canvas, self.upx
-        pad, gap, wrap = px(8), px(5), px(width)  # compact
+        pad, gap, wrap = px(10), px(5), px(width)  # compact
         self.card_owner = owner
         accent = accent or EYE
         c.delete("all")
         self.bubble_actions = {}
 
-        header = c.create_text(0, 0, text=tag.upper(), font=self.tag_font, fill=CARD_MUTED,
-                               anchor="nw")
+        header = None if tag in PLAIN_TAGS else c.create_text(
+            0, 0, text=tag, font=self.tag_font, fill=CARD_MUTED, anchor="nw")
         body = c.create_text(0, 0, text=text, font=self.bubble_font, fill=CARD_TEXT,
                              width=wrap, anchor="nw", justify="left")
         quote = None
@@ -1822,23 +1821,22 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             x1, y1, x2, y2 = c.bbox(item)
             return x2 - x1, y2 - y1
 
-        head_w, head_h = size(header)
+        head_w, head_h = size(header) if header else (0, 0)
         body_w, body_h = size(body)
         quote_w, quote_h = size(quote) if quote else (0, 0)
         widths = [self.button_font.measure(name) + px(18) for name, _ in buttons]
         button_h = px(18)
         row_w = sum(widths) + gap * (len(widths) - 1) if buttons else 0
-        content_w = max(head_w + px(24), body_w, quote_w + px(10), row_w, px(96))
+        content_w = max(head_w + px(8), body_w, quote_w + px(10), row_w, px(40))
         width = content_w + 2 * pad
 
         y = pad
-        dot = px(2.5)
-        c.create_oval(pad, y + head_h / 2 - dot, pad + 2 * dot, y + head_h / 2 + dot,
-                      fill=accent, outline="", tags="content")
-        c.coords(header, pad + 2 * dot + px(4), y)
-        c.create_text(width - pad, y + head_h / 2, text="×", font=self.tag_font,
-                      fill=CARD_MUTED, anchor="e", tags="content")
-        y += head_h + px(2)
+        if header:
+            dot = px(2)
+            c.create_oval(pad, y + head_h / 2 - dot, pad + 2 * dot, y + head_h / 2 + dot,
+                          fill=accent, outline="", tags="content")
+            c.coords(header, pad + 2 * dot + px(4), y)
+            y += head_h + px(3)
         c.coords(body, pad, y)
         y += body_h
         if quote:
@@ -1890,7 +1888,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         c, px = self.bubble_canvas, self.upx
         width, height = self.bubble_size
         card_w, card_h = self.card_size
-        tail, r = px(7), px(9)
+        tail, r = px(6), px(13)
         left, top, right, _ = self.area()
         center = int(self.x) + self.w // 2
         fade = min(1.0, (time.time() - self.bubble_shown_at) / 0.18)
@@ -1911,14 +1909,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
         c.delete("shape")
         tip = min(max(center - bx, r + tail), card_w - r - tail)
-        # a soft drop shadow, then the card, a glossy top half and a fine rim
-        rrect(c, 2, 4, card_w + 2, card_h + 3, r, fill=CARD_SHADOW, outline="", tags="shape")
-        c.create_polygon(tip - tail, card_h - 2, tip + 1, card_h + tail + 2, tip + tail + 2,
-                         card_h - 2, fill=CARD_SHADOW, outline="", tags="shape")
+        # one flat rounded card with a hairline rim and a faint shadow
+        rrect(c, 1, 3, card_w + 1, card_h + 2, r, fill=CARD_SHADOW, outline="", tags="shape")
         rrect(c, 0, 0, card_w, card_h, r, fill=CARD, outline=CARD_BORDER, width=1, tags="shape")
-        rrect(c, 1, 1, card_w - 1, card_h * 0.45, r - 1, fill=CARD_GLOSS, outline="",
-              tags="shape")
-        c.create_line(r, 1, card_w - r, 1, fill=CARD_BORDER_HI, tags="shape")
         c.create_polygon(tip - tail, card_h - 1, tip, card_h + tail, tip + tail, card_h - 1,
                          fill=CARD, outline=CARD_BORDER, tags="shape")
         c.create_line(tip - tail + 1, card_h - 1, tip + tail - 1, card_h - 1, fill=CARD,
@@ -2920,6 +2913,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
     def free_for_skill(self):
         return (self.aside_to is None and not self.vault and not self.focusing()
+                and not self.yours(self.screen)
                 and self.act is None and not self.skill and not self.bubble_until
                 and not self.menu_open and not self.dragging and self.air == 0
                 and not self.vx and not self.leap and not self.door and not self.drafting
@@ -3047,8 +3041,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         seconds = next(a[2] for a in ANTICS if a[0] == name)
         now = time.time()
         self.last_antic = name
-        if name in ("lean", "nap") and self.focusing():
-            return  # it stays sitting up while you focus
+        if name in ("lean", "nap") and (self.focusing() or self.yours(self.screen)):
+            return  # it stays sitting up while you focus or work beside it
         if name == "lean":
             self.begin_lean(now)
             return
@@ -3160,6 +3154,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
     def antic_due(self, now):
         return (not self.quiet.get() and self.act is None and not self.skill
+                and not self.yours(self.screen)
                 and not self.bubble_until
                 and not self.menu_open and self.jump_started is None
                 and not self.dragging and self.air == 0 and not self.vx and not self.leap
@@ -3471,47 +3466,45 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         """True if that screen is the one to keep off."""
         return self.working and index == self.user_screen
 
-    def move_away(self, now):
-        """Blip is on the screen you're working on and there's another: go there.
-        True or False (walking or not) while leaving, None if there's nothing to do."""
-        if not self.yours(self.screen) or len(self.screens) < 2 or now < self.put_until \
-                or self.watching or self.attending() or self.bubble_until or self.menu_open \
+    def give_you_room(self, now):
+        """You're working on Blip's screen. It heads for the nearer side: a wall, to
+        lean there until you're done, or the border to your other screen, to cross
+        and wander there. True or False (walking or not), None if there's nothing
+        to do yet."""
+        if not self.yours(self.screen):
+            return None
+        if self.corner:
+            return self.keep_to_corner(now)
+        if self.watching or self.attending() or self.bubble_until or self.menu_open \
                 or self.ask_box or self.jump_started is not None \
                 or self.act not in (None, "wait", "download", "lean", "nap", "skate", "skip"):
             return None
-
-        def centre(index):
-            left, top, right, bottom = self.screens[index]["rect"]
-            return (left + right) / 2, (top + bottom) / 2
-
-        here = centre(self.screen)
-        target = min((i for i in range(len(self.screens)) if i != self.user_screen),
-                     key=lambda i: math.dist(here, centre(i)))
-        going = 1 if centre(target)[0] >= here[0] else -1
+        left, _, right, _ = self.area()
+        going = -1 if self.x - left < right - self.w - self.x else 1
+        target = self.neighbour(going)
+        if target is None or now < self.put_until:  # a wall, or you put it here
+            return self.keep_to_corner(now)
         if self.skill:
             self.stop_skill()
         if self.act not in (None, "wait", "download"):
             self.act, self.lean = None, None
-        self.seat, self.corner = 0.0, 0
+        self.seat = 0.0
         self.direction = going
         self.mode, self.mode_until = "walk", now + 4  # and a few steps further off
-        self.next_antic = max(self.next_antic, now + 10)
-        if self.neighbour(going) == target:  # side by side: walk to that edge first
-            left, _, right, _ = self.area()
-            end = float(left if going < 0 else right - self.w)
-            step = LEAVE_SPEED * self.s * self.FRAME_MS / 1000
-            if abs(end - self.x) > step:
-                self.x += step if end > self.x else -step
-                self.gait = (self.gait + min(step / (2 * STRIDE * self.s), 0.09)) % 1
-                self.step = self.gait * 2 * math.pi
-                return self.act is None
+        end = float(left if going < 0 else right - self.w)
+        step = LEAVE_SPEED * self.s * self.FRAME_MS / 1000
+        if abs(end - self.x) > step:
+            self.x += step if end > self.x else -step
+            self.gait = (self.gait + min(step / (2 * STRIDE * self.s), 0.09)) % 1
+            self.step = self.gait * 2 * math.pi
+            return self.act is None
         self.start_leap(target, going)
         return False
 
     def move(self, now):
         self.watch_user(now)
-        if self.working:  # antics come round more slowly while you work
-            self.next_antic += self.FRAME_MS / 1000 * (1 - 1 / CALM_ANTICS)
+        if self.dragging:
+            self.corner = 0  # moved by hand: choose again where it lands
         if self.vault:
             self.vault_step(now)
             return False
@@ -3524,9 +3517,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         if not grounded:
             self.seat = 0.0
         else:
-            leaving = self.move_away(now)
-            if leaving is not None:
-                return leaving
+            busy = self.give_you_room(now)
+            if busy is not None:
+                return busy
         if self.focusing():
             if grounded:
                 return self.keep_to_corner(now)
@@ -3538,11 +3531,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.corner = 0
         if now > self.mode_until:
             if self.mode == "walk":
-                rest = CALM_REST if self.working else (1.5, 4)
-                self.mode, self.mode_until = "rest", now + random.uniform(*rest)
+                self.mode, self.mode_until = "rest", now + random.uniform(1.5, 4)
             else:
-                walk = CALM_WALK if self.working else (4, 12)
-                self.mode, self.mode_until = "walk", now + random.uniform(*walk)
+                self.mode, self.mode_until = "walk", now + random.uniform(4, 12)
                 if random.random() < 0.4:
                     self.direction *= -1
         if self.leap:
