@@ -423,6 +423,16 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 - Windows and Python 3 (standard library only, nothing to install)
 - The `claude` command, signed in, or another [AI service](#ai-service)
 
+## Dialogue language
+
+**Settings > Dialogue language** switches Blip's chatter between English and Malayalam:
+jokes, thoughts, reactions, greetings, the built-in skills' lines and the lines the AI
+writes. Menus, buttons, errors, chat and alert details stay in English. The built-in
+Malayalam lines are in `blip_malayalam.py`.
+
+Malayalam lines the AI writes are also saved in `blip_lines_ml.json` (up to 100 of each
+kind) and reused when the AI can't be reached.
+
 ## About the lines
 
 - Claude writes them, through `claude -p` with tools and customizations turned off.
