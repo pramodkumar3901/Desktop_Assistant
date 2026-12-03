@@ -56,10 +56,12 @@ The right-click menu keeps the everyday things on top and groups the rest:
 | **Settings** | [AI service](#ai-service), [Selected text](#improve-what-you-select), Claude Code, Size, Stay out of my way, Quiet mode, Morning briefing and wrap-up, Wait while I'm busy or away, Updates |
 | **Bye, Blip (quit)** | Walks out through a door and closes Blip |
 
-**While you work** (a key or mouse move in the last two minutes) Blip rests longer, strolls
-less and does antics about four times less often. With two or more screens it leaves the one
-you're on for another and keeps off yours; it follows where your mouse is moving, or the window
-you're typing in. Drag it back or use **Find Blip** and it stays for ten minutes. Untick
+**While you work** (a key or mouse move in the last two minutes) Blip stays out of your way
+on the screen you're using. It heads for the nearer side: if that's a wall, it walks to the
+corner and sits leaning there, awake and without antics, until you stop or move to another
+screen; if that's the border to your other screen, it crosses over and wanders there. It
+follows where your mouse is moving, or the window you're typing in. Drag it somewhere on your
+screen or use **Find Blip** and it won't cross over for ten minutes. Untick
 **Settings → Stay out of my way while I work** to turn this off.
 
 ## Your assistant
