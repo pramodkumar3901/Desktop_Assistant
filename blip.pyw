@@ -65,7 +65,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.13.1"
+VERSION = "1.13.2"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -409,11 +409,16 @@ def parse_lines(text):
     return result
 
 
+ENGLISH_PROMPT = "\nWrite every line in English."
+
+
 def fetch_lines(recent=()):
     """A fresh batch of the things Blip says."""
     wanted = "\n".join(f'- "{k}": {v}' for k, v in KINDS.items())
     reacts = "\n".join(f'- "{k}": {v}' for k, (v, _) in REACTIONS.items())
     avoid = ""
+    # Lines in the other language would pull the new ones into it.
+    recent = [line for line in recent if ml.has_malayalam(line) == ml.on]
     if recent:
         said = "\n".join(f"- {line}" for line in list(recent)[-40:])
         avoid = ("\nBlip said these lately. Don't repeat them or reuse their jokes; "
@@ -422,7 +427,7 @@ def fetch_lines(recent=()):
         f"It is {time.strftime('%A, %H:%M')} for the person. {humour_brief()}\n"
         f"Write exactly {LINES_PER_KIND} different lines for each of these keys:\n{wanted}\n"
         f"And exactly {REACTION_LINES} different lines for each of these reactions:\n{reacts}\n"
-        f"{avoid}{ml.PROMPT if ml.on else ''}\n"
+        f"{avoid}{ml.PROMPT if ml.on else ENGLISH_PROMPT}\n"
         "Reply with only a JSON object mapping each key to an array of strings."
     )
     return parse_lines(blip_providers.current().ask(prompt, SYSTEM_PROMPT, timeout=150))
@@ -571,7 +576,8 @@ class Lines:
             self.failed_at = time.time()
             return (kind, None, error) if kind else None
         said = set(self.recent)
-        self.stock = {k: [line for line in fresh.get(k, []) if line not in said]
+        self.stock = {k: [line for line in fresh.get(k, [])
+                          if line not in said and ml.has_malayalam(line) == ml.on]
                       for k in list(KINDS) + list(REACTIONS)}
         self.stocked_at = time.time()
         if not kind:
