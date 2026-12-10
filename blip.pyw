@@ -5091,6 +5091,11 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
         if self.ask_box:
             self.place_ask()
+            click = self.ask_box.clicked_outside()
+            # A click on Blip itself is handled by on_click, which closes the box.
+            if click and not (self.x <= click[0] < self.x + self.w
+                              and self.window_y() <= click[1] < self.window_y() + self.h):
+                self.ask_box.close()
 
         if self.bubble_until:
             if now > self.bubble_until:

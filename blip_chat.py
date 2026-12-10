@@ -6,6 +6,7 @@ The conversation is a list of (who, text): "blip" is a rewrite, "you" is feedbac
 """
 
 import ctypes
+import ctypes.wintypes
 import tkinter as tk
 
 TITLE = "Blip · Draft helper"
@@ -74,10 +75,36 @@ class AskBox:
         for text, command in reversed(links):
             label(foot, text, command, color=c["accent"]).pack(side="right", padx=(8, 0))
         self.anchor = None       # (centre x, bottom y, screen area)
+        self.was_down = self.button_down()  # the click that opened the box doesn't count
         self.round_corners()
 
     def text(self):
         return self.entry.get("1.0", "end-1c")
+
+    @staticmethod
+    def button_down():
+        try:
+            return bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)  # left button
+        except (OSError, AttributeError):
+            return False
+
+    def clicked_outside(self):
+        """Where a new left click landed, if it was outside this box, else None.
+        Call it often (every frame): it notices the moment the button goes down."""
+        down, was = self.button_down(), self.was_down
+        self.was_down = down
+        if not down or was or not self.alive():
+            return None
+        point = ctypes.wintypes.POINT()
+        try:
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(point))
+        except (OSError, AttributeError):
+            return None
+        left, top = self.win.winfo_rootx(), self.win.winfo_rooty()
+        if left <= point.x < left + self.win.winfo_width() \
+                and top <= point.y < top + self.win.winfo_height():
+            return None
+        return point.x, point.y
 
     def grow(self):
         if not self.alive():
