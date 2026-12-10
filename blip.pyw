@@ -66,7 +66,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.14.0"
+VERSION = "1.14.1"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -4428,7 +4428,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                           fill=PLAYER, outline="")
             arm(left_sh, x1 + 10 * s, y1 + 15 * s)
             arm(right_sh, bx2 + 6 * s, top + 18 * s)
-            if self.act != "dance":  # humming along now and then
+            if self.act != "dance" and not self.grooving():  # humming along now and then
                 phase = (now * 0.35) % 1
                 if phase < 0.6:
                     c.create_text(cx - 30 * s - phase * 8 * s, top - 34 * s - phase * 30 * s,
@@ -4723,6 +4723,11 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
             self.swing = math.copysign(SWING_LIMIT, self.swing)
             self.swing_omega *= -0.3
 
+    def grooving(self):
+        """Music is playing and Blip is listening with the player in hand."""
+        return self.parent is None and self.music_playing() \
+            and self.current_prop(time.time()) == "music"
+
     def draw_effects(self, c, now, t, cx, head_y):
         s, act = self.s, self.act
         if act == "lean":
@@ -4745,7 +4750,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                 c.create_text(cx + 10 * s + phase * 18 * s, head_y - phase * 45 * s,
                               text="z" if k % 2 else "Z", fill=BODY_DARK,
                               font=("Segoe UI", int(8 + phase * 6), "bold"))
-        elif act in ("dance", "moonwalk"):
+        elif act in ("dance", "moonwalk") or act is None and self.grooving():
+            if act is None:
+                t = now  # music on: the notes drift up while it just stands and listens
             for k in range(2):
                 phase = (t * 0.6 + k / 2) % 1
                 side = -1 if k else 1
