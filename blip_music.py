@@ -473,6 +473,9 @@ def open_player(url, log):
     try:
         subprocess.Popen([exe, f"--user-data-dir={PROFILE}", "--no-first-run",
                           "--no-default-browser-check",
+                          # Its own profile only: never signed in to, or synced with,
+                          # your Microsoft account and your own Edge.
+                          "--disable-sync",
                           "--autoplay-policy=no-user-gesture-required",
                           # Play even when covered, minimised or the screen is off.
                           "--disable-backgrounding-occluded-windows",
@@ -493,6 +496,15 @@ def hide_player():
     playing; show_player brings it back)."""
     for hwnd in player_windows():
         ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+
+
+def wake_player():
+    """Show the player without taking the focus: Edge wakes a sleeping tab when it's
+    visible. False if there's no player window."""
+    windows = player_windows()
+    for hwnd in windows:
+        ctypes.windll.user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+    return bool(windows)
 
 
 def player_shown():
@@ -561,6 +573,8 @@ class Listener:
         self.spotify_events = queue.Queue()
         self.spotify_pending = None   # a request waiting for Spotify's setup or sign-in
         self.spotify_box = None
+        self.music_url = LIKED        # what the YouTube Music player last opened
+        self.waking = None            # {"until", "service"} while waking a sleeping player
         find_browser_soon()
 
     def music_settings(self):
@@ -636,6 +650,8 @@ class Listener:
             except queue.Empty:
                 break
             self.music_open(url)
+        if self.waking and now > self.waking["until"]:
+            self.player_woke_not(self.waking["service"])
         while True:
             try:
                 event = self.spotify_events.get_nowait()
@@ -664,6 +680,11 @@ class Listener:
         if self.ask_box:
             self.ask_box.set_music(now_text(state) if song else "", playing)
         self.notice_headphones(before, state)
+        if self.waking and song:
+            self.waking = None  # awake again: carry on where it was
+            if not playing:
+                self.music_send("play")
+            self.player_hide = time.time() + 30
         if not (playing and state.get("title")):
             return
         if time.time() < self.player_hide:
@@ -732,14 +753,30 @@ class Listener:
         self.media.send(op)
 
     def lost_player(self):
-        """The player is open but Windows has lost track of it (it drops a paused one
-        after a few seconds on the lock screen): show it, so you can press play."""
-        if not player_windows():
+        """The player is open but has gone quiet: Edge put its tab to sleep, or Windows
+        dropped the paused song (it does that on the lock screen). Wake it and play on;
+        if it doesn't wake, start it again. False if there's no player at all."""
+        if self.waking:
+            return True
+        service = "spotify" if player_windows("spotify") else "youtube"
+        if not wake_player():
             return False
-        show_player()
-        self.say("Windows lost track of the player, so here it is: press play.",
-                 seconds=6, tag="Music")
+        self.music_log.info("music: waking the %s player", service)
+        self.waking = {"until": time.time() + 10, "service": service}
+        self.media.start()  # so the song is seen the moment it's back
         return True
+
+    def player_woke_not(self, service):
+        """It didn't wake: start it again, where possible from where it was."""
+        self.waking = None
+        hide_player()
+        self.music_log.info("music: the %s player didn't wake; starting it again", service)
+        if service == "spotify":
+            self.spotify_request("any", "")  # Spotify itself remembers where you were
+        else:
+            self.say("The player had fallen asleep, so I started it again.", seconds=5,
+                     tag="Music")
+            self.music_open(self.music_url)
 
     def music_command(self, op, query="", service=None):
         song = has_song(self.music)
@@ -809,6 +846,8 @@ class Listener:
         """Play `url` in the player window. The first time, it opens on Google's sign-in
         page (continuing to the music) and stays in view so you can sign in."""
         sign_in = sign_in or first_time("youtube")
+        if url != HOME:
+            self.music_url = url  # what to start again if the player falls asleep
         if sign_in:
             mark_signed_in("youtube")
             url = ("https://accounts.google.com/ServiceLogin?service=youtube&continue="
