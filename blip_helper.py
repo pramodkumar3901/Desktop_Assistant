@@ -161,7 +161,7 @@ class Assistant:
         elif action == "run_routine":
             self.run_routine(command["name"])
         elif action == "music":
-            self.music_command(command["op"], command["query"])
+            self.music_command(command["op"], command["query"], command.get("service"))
         elif action == "clarify":
             def answer():
                 self.ask_draft = message + " "

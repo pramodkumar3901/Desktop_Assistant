@@ -446,8 +446,8 @@ def read_music(plain):
     """A music command ("play lofi", "pause", "skip", "what's playing"), or None.
     "next" alone comes back as op "next?": the next song if music is on, else your
     next task."""
-    def music(op, query=""):
-        return {"action": "music", "op": op, "query": query}
+    def music(op, query="", service=None):
+        return {"action": "music", "op": op, "query": query, "service": service}
 
     if plain in ("pause", "next") or re.fullmatch(r"(pause|stop)" + MUSIC_SAME, plain) \
             and plain not in ("stop", "stop this"):
@@ -474,18 +474,22 @@ def read_music(plain):
         return music("quieter")
     if re.fullmatch(r"(un)?mute( the)?( music| sound| volume)?", plain):
         return music("mute")
-    if re.fullmatch(r"(show|open)( me)? (the )?(music|youtube music|music player|player)"
-                    r"( window)?", plain):
+    if re.fullmatch(r"(show|open)( me)? (the )?(music|youtube music|spotify|music player|"
+                    r"player)( window)?", plain):
         return music("show")
+    if re.fullmatch(r"(hide|close)( the)? (music |youtube music |spotify )?(player|window)"
+                    r"( window)?", plain):
+        return music("hide")
     found = re.fullmatch(r"(?:play|put on|listen to)(?: me)? (.+?)"
-                         r"(?: on youtube(?: music)?| on yt music)?", plain)
+                         r"(?: (?:on|from|in) (youtube(?: music)?|yt music|spotify))?", plain)
     if found:
+        service = found.group(2) and ("spotify" if found.group(2) == "spotify" else "youtube")
         query = re.sub(r"^(the song|song|some|a few|a bit of)\s+", "", found.group(1)).strip()
-        if query in MUSIC_ANY:
-            return music("any")
+        if query in MUSIC_ANY or query == "something":
+            return music("any", service=service)
         if query in MUSIC_LIKED:
-            return music("liked")
-        return music("search", query)
+            return music("liked", service=service)
+        return music("search", query, service)
     return None
 
 
