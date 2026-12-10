@@ -210,6 +210,7 @@ IID_ENUMERATOR = "{A95664D2-9614-4F35-A746-DE8DB63617E6}"
 NAME_KEY = ("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14)       # friendly name
 FORM_KEY = ("{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E}", 0)        # form factor
 WORN = {3, 5}            # form factors: headphones, headset
+WORN_WORDS = ("headphone", "headset", "buds", "airpods", "earphone")
 VT_LPWSTR, VT_UI4 = 31, 19
 
 
@@ -259,7 +260,7 @@ def default_output():
              argtypes=(wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
         name = read_key(store, NAME_KEY) or "Speakers"
         form = read_key(store, FORM_KEY)
-        worn = form in WORN or "headphone" in name.lower() or "buds" in name.lower()
+        worn = form in WORN or any(word in name.lower() for word in WORN_WORDS)
         return device_id, name, worn
     except OSError:
         return None  # no speakers at all, say
@@ -331,13 +332,14 @@ def search_url(query):
 
 
 def player_windows():
-    """Blip's YouTube Music windows: Edge app windows (no "Edge" in the title)."""
+    """Blip's YouTube Music windows, shown or hidden: Edge app windows (no "Edge" in
+    the title)."""
     user32 = ctypes.windll.user32
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def each(hwnd, _):
-        if not user32.IsWindowVisible(hwnd):
+        if user32.GetParent(hwnd):
             return True
         kind = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(hwnd, kind, 64)
@@ -386,9 +388,10 @@ def open_player(url, log):
 
 
 def hide_player():
-    """Minimise the player window (the music keeps playing)."""
+    """Hide the player window, off the taskbar and Alt+Tab too (the music keeps
+    playing; show_player brings it back)."""
     for hwnd in player_windows():
-        ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+        ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
 
 
 def show_player():
@@ -396,7 +399,8 @@ def show_player():
     windows = player_windows()
     user32 = ctypes.windll.user32
     for hwnd in windows:
-        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE, if it was minimised
         user32.SetForegroundWindow(hwnd)
     return bool(windows)
 
@@ -438,7 +442,9 @@ class Listener:
         self.output_paused = None     # when Blip paused because they came off
         self.music_found = queue.Queue()
         self.music_gone = None        # (state, when) for a song that seems to have stopped
-        self.player_hide = 0.0        # minimise the new player once it plays, until then
+        self.player_hide = 0.0        # hide the new player once it plays, until then
+        self.music_sent = 0.0         # when Blip last pressed play, pause, next...
+        self.worn_paused = False      # the headphones paused it (taken off)
 
     def music_settings(self):
         return {"music_say": self.music_say.get(), "music_guard": self.music_guard.get()}
@@ -500,11 +506,12 @@ class Listener:
             self.media.start()  # it restarts at most every 10 seconds
 
     def music_changed(self, state):
-        self.music = state
+        before, self.music = self.music, state
         song = has_song(state)
         playing = state.get("status") == "Playing"
         if self.ask_box:
             self.ask_box.set_music(now_text(state) if song else "", playing)
+        self.notice_headphones(before, state)
         if not (playing and state.get("title")):
             return
         if time.time() < self.player_hide:
@@ -524,13 +531,34 @@ class Listener:
             return False
         return not self.bubble_until or self.card_owner == "music"
 
+    def notice_headphones(self, before, state):
+        """Headphones that pause when you take them off (and play when you put them
+        back) do it themselves: Blip only sees the music pause, not by its own hand,
+        while the sound goes to headphones. Say so."""
+        same = (before.get("title"), before.get("artist")) == \
+            (state.get("title"), state.get("artist"))
+        if not same or time.time() - self.music_sent < 3 or not self.output_worn():
+            return
+        was, now = before.get("status"), state.get("status")
+        if was == "Playing" and now == "Paused":
+            self.worn_paused = True
+            self.music_log.info("music: paused by the headphones")
+            self.say("Headphones off, so the music's paused.", seconds=5, tag="Music",
+                     owner="music")
+        elif was == "Paused" and now == "Playing" and self.worn_paused:
+            self.worn_paused = False
+            self.say("Headphones back on. Playing.", seconds=4, tag="Music", owner="music")
+
+    def output_worn(self):
+        return bool(self.output and self.output[2])
+
     def output_changed(self, output, now):
         before, self.output = self.output, output
         if before is None:
             return  # just starting
         worn_before, worn_now = before[2], bool(output and output[2])
         if worn_before and not worn_now and self.music_playing() and self.music_guard.get():
-            self.media.send("pause")
+            self.music_send("pause")
             self.output_paused = now
             self.music_log.info("music: paused, sound moved from %s to %s", before[1],
                                 output and output[1])
@@ -540,11 +568,16 @@ class Listener:
                 and now - self.output_paused < 30 * 60 \
                 and self.music.get("status") == "Paused":
             self.output_paused = None
-            self.media.send("play")
+            self.music_send("play")
             self.say("Headphones back. Playing again.", seconds=4, tag="Music",
                      owner="music")
 
     # -- doing things
+
+    def music_send(self, op):
+        self.music_sent = time.time()
+        self.worn_paused = False
+        self.media.send(op)
 
     def music_command(self, op, query=""):
         song = has_song(self.music)
@@ -562,16 +595,16 @@ class Listener:
                          tag="Music")
                 return
             self.output_paused = None
-            self.media.send(op)
+            self.music_send(op)
         elif op == "play":
             if song:
                 self.output_paused = None
-                self.media.send("play")
+                self.music_send("play")
             else:
                 self.music_command("any")
         elif op == "any":
             if song and self.music.get("status") != "Playing":
-                self.media.send("play")
+                self.music_send("play")
             elif not song:
                 self.music_open(LIKED)
         elif op == "liked":

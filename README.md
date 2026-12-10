@@ -178,18 +178,19 @@ Blip plays YouTube Music for you. Type in its box:
 The same controls are under **Music** in the menu.
 
 - **Now playing.** When a song starts, Blip names it in a short card. While music plays,
-  Blip wears its headphones with the player in hand and dances now and then.
+  Blip wears its headphones with the player in hand, music notes drifting up, and dances
+  now and then.
 - **In Blip's box.** While there's a song, one slim line at the top of the box shows it,
   with previous, play/pause and next buttons.
-- **Headphones off.** Headphones that pause when you take them off do that on their own.
-  And if the sound moves from your headphones to the speakers (Bluetooth drops, say),
+- **Headphones off.** Headphones that pause when you take them off do that on their own,
+  and Blip tells you so (and again when they play on). And if the sound moves from your headphones to the speakers (Bluetooth drops, say),
   Blip pauses the music, then plays again when they come back. Turn this off under
   **Music**.
 
 YouTube Music runs in its own small Microsoft Edge window, with a separate Edge profile in
 `%LOCALAPPDATA%\Blip\music-profile`. The first time, it opens on Google's sign-in page:
-sign in once so your Premium and playlists work. After that the window minimises itself
-once a song starts. Blip reads and controls the music through Windows' media controls, so
+sign in once so your Premium and playlists work. After that the window hides itself, off the
+taskbar too, once a song starts: **Show the player** brings it back. Blip reads and controls the music through Windows' media controls, so
 it also shows songs from Spotify or any other player. To find a song, Blip searches
 YouTube for what you typed.
 
