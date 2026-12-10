@@ -41,6 +41,7 @@ import blip_helper
 import blip_improve
 import blip_providers
 import blip_session
+import blip_share
 import blip_malayalam as ml
 import blip_music
 import blip_skills
@@ -66,7 +67,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.14.1"
+VERSION = "1.15.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -1234,6 +1235,11 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
             self.brain_var = tk.StringVar(value=blip_providers.current().key)
             self.init_assistant(settings, log)
             self.init_music(settings, log)
+            self.avoid_shared = tk.BooleanVar(value=bool(settings.get("avoid_shared", True)))
+            self.avoid_shared.trace_add("write", lambda *_: self.save())
+            self.share_watch = blip_share.Watcher([m["rect"] for m in self.screens], log)
+            self.sharing, self.shared_rects, self.shared_idx = False, set(), set()
+            self.capture_hidden, self.next_cloak = False, 0.0
             self.init_improve(settings, rewrite_text, {
                 "transparent": TRANSPARENT, "mix": mix,
                 "colors": {"card": CARD, "raised": CARD_RAISED, "border": CARD_BORDER_HI,
@@ -1377,6 +1383,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
         settings.add_separator()
         settings.add_checkbutton(label="Stay out of my way while I work",
                                  variable=self.stay_clear)
+        settings.add_checkbutton(label="Keep off screens I'm sharing",
+                                 variable=self.avoid_shared)
         settings.add_checkbutton(label="Quiet mode (no random antics)", variable=self.quiet)
         settings.add_checkbutton(label="Morning briefing and wrap-up",
                                  variable=self.daily_briefing)
@@ -1528,6 +1536,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
             return
         current = self.screens[self.screen]["rect"]
         self.screens = fresh
+        if self.parent is None:
+            self.share_watch.screens = [m["rect"] for m in fresh]
+            self.shared_idx = {i for i, m in enumerate(fresh) if m["rect"] in self.shared_rects}
         index = next((i for i, m in enumerate(fresh) if m["rect"] == current), None)
         if index is None:
             index = next((i for i, m in enumerate(fresh) if m["primary"]), 0)
@@ -1608,6 +1619,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                        "provider": blip_providers.current().key,
                        "language": "ml" if ml.on else "en",
                        "models": self.models,
+                       "avoid_shared": self.avoid_shared.get(),
                        **self.assistant_settings(), **self.improve_settings(),
                        **self.music_settings()})
 
@@ -2838,6 +2850,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
     def close(self):
         if self.parent is None:
             self.stop_music()
+            self.share_watch.stop()
         if self.chat_turn:
             self.chat_turn.stopped = True
             self.chat_turn.kill()
@@ -3515,6 +3528,71 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
         """True if that screen is the one to keep off."""
         return self.working and index == self.user_screen
 
+    # -- screens you're sharing (Teams, Zoom, a browser meeting)
+
+    def shared_screen(self, index):
+        """True if that screen is being shared and Blip should keep off it."""
+        main = self.parent or self
+        return main.avoid_shared.get() and main.sharing and index in main.shared_idx
+
+    def share_step(self, now):
+        changed = False
+        while True:
+            try:
+                self.sharing, rects = self.share_watch.events.get_nowait()
+            except queue.Empty:
+                break
+            self.shared_rects, changed = set(rects), True
+        if changed:
+            self.shared_idx = {i for i, m in enumerate(self.screens)
+                               if m["rect"] in self.shared_rects}
+            log.info("share: sharing=%s, screens %s", self.sharing, sorted(self.shared_idx))
+        # While anything is shared, Blip's windows stay out of the picture (you still
+        # see them), wherever Blip is: a browser doesn't say which screen it shares.
+        cloak = self.sharing and self.avoid_shared.get()
+        if cloak != self.capture_hidden or cloak and now > self.next_cloak:
+            self.capture_hidden, self.next_cloak = cloak, now + 1.0
+            for window in self.all_windows():
+                try:
+                    blip_share.hide_from_capture(int(window.wm_frame(), 16), cloak)
+                except (tk.TclError, ValueError):
+                    pass
+        for blip in [self, *self.clones.values()]:
+            blip.leave_shared()
+
+    def all_windows(self):
+        found, todo = [], [self.root]
+        while todo:
+            window = todo.pop()
+            found.append(window)
+            todo.extend(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+        return found
+
+    def leave_shared(self):
+        """On a shared screen: leap straight to the nearest one that isn't, even if
+        you just put it there."""
+        if not self.alive or not self.shared_screen(self.screen):
+            return
+        if self.dragging or self.leap or self.door or self.air > 0 \
+                or getattr(self, "hidden", False) or getattr(self, "ask_box", None) \
+                or self.menu_open:
+            return
+        free = [i for i in range(len(self.screens)) if not self.shared_screen(i)]
+        if not free:
+            return  # nowhere else to go; it's left out of the share anyway
+
+        def middle(i):
+            left, top, right, bottom = self.screens[i]["rect"]
+            return (left + right) / 2, (top + bottom) / 2
+
+        here = middle(self.screen)
+        target = min(free, key=lambda i: math.dist(middle(i), here))
+        if self.skill:
+            self.stop_skill()
+        self.act, self.lean, self.seat, self.corner = None, None, 0.0, 0
+        self.put_until = 0.0
+        self.start_leap(target, 1 if middle(target)[0] > here[0] else -1)
+
     def give_you_room(self, now):
         """You're working on Blip's screen. It heads for the nearer side: a wall, to
         lean there until you're done, or the border to your other screen, to cross
@@ -3531,6 +3609,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
         left, _, right, _ = self.area()
         going = -1 if self.x - left < right - self.w - self.x else 1
         target = self.neighbour(going)
+        if target is not None and self.shared_screen(target):
+            target = None  # being shared: not over there
         if target is None or now < self.put_until:  # a wall, or you put it here
             return self.keep_to_corner(now)
         if self.skill:
@@ -3636,8 +3716,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                 return walking
             moving = walking or self.act == "skate"
             target = self.neighbour(going) if moving else None
-            if target is not None and self.yours(target):
-                target = None  # you're over there: turn back
+            if target is not None and (self.yours(target) or self.shared_screen(target)):
+                target = None  # you're over there, or it's being shared: turn back
             if target is not None:
                 self.start_leap(target, going)  # over the border to the next screen
                 return False
@@ -5042,6 +5122,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                 self.assistant_step(now)
                 self.improve_step(now)
                 self.music_step(now)
+                self.share_step(now)
             if self.hidden and self.chat_turn and any(
                     kind in ("permission", "reply", "error")
                     for _, kind, _ in list(self.chat_events.queue)):
