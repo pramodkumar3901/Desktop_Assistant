@@ -1,0 +1,627 @@
+"""Blip's music: YouTube Music in its own Edge window, run through Windows' media controls.
+
+Nothing here plays sound itself. Edge plays YouTube Music, signed in as you, in a small
+app window with its own profile. Blip reads what's playing and presses play, pause, next
+and previous through Windows' media sessions (the same ones the media keys and the volume
+pop-up use), by way of a PowerShell helper, so any other player shows up too.
+
+The audio watcher looks at Windows' default speakers every second or so, so Blip can
+pause the music when your headphones drop off and the sound would move to the speakers.
+"""
+
+import base64
+import ctypes
+import ctypes.wintypes as wt
+import json
+import os
+import queue
+import re
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = "https://music.youtube.com/"
+LIKED = "https://music.youtube.com/watch?list=LM"   # your liked songs, as a queue
+PROFILE = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Blip" / "music-profile"
+EDGE_PATHS = [
+    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"))
+    / "Microsoft/Edge/Application/msedge.exe",
+    Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    / "Microsoft/Edge/Application/msedge.exe",
+]
+NO_WINDOW = 0x08000000
+OUTPUT_EVERY = 1.0       # seconds between looks at the default speakers
+
+# One PowerShell process reads Windows' media sessions in a loop. It prints the state as
+# one line of JSON whenever it changes, and takes commands (toggle, play, pause, next,
+# prev, quit) one per line on its input.
+PS_SCRIPT = r"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Await($op, $type) {
+  $task = $asTask.MakeGenericMethod($type).Invoke($null, @($op))
+  $null = $task.Wait(5000)
+  $task.Result
+}
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,Windows.Media.Control,ContentType=WindowsRuntime]
+$mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
+$propType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
+$mgr = Await ($mgrType::RequestAsync()) $mgrType
+$in = New-Object System.IO.StreamReader([Console]::OpenStandardInput())
+$pending = $in.ReadLineAsync()
+$last = ''
+$target = $null
+while ($true) {
+  if ($pending.IsCompleted) {
+    $cmd = $pending.Result
+    if ($cmd -eq $null -or $cmd -eq 'quit') { break }
+    if ($target) {
+      try {
+        $op = switch ($cmd) {
+          'toggle' { $target.TryTogglePlayPauseAsync() }
+          'play'   { $target.TryPlayAsync() }
+          'pause'  { $target.TryPauseAsync() }
+          'next'   { $target.TrySkipNextAsync() }
+          'prev'   { $target.TrySkipPreviousAsync() }
+        }
+        if ($op) { $null = Await $op ([bool]) }
+      } catch {}
+    }
+    $pending = $in.ReadLineAsync()
+  }
+  try {
+    $sessions = @($mgr.GetSessions())
+    $current = $mgr.GetCurrentSession()
+    $pick = $sessions | Where-Object { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' } |
+      Sort-Object { if ($current -and $_.SourceAppUserModelId -eq $current.SourceAppUserModelId) { 0 } else { 1 } } |
+      Select-Object -First 1
+    if (-not $pick) { $pick = $current }
+    if (-not $pick -and $sessions.Count) { $pick = $sessions[0] }
+    $target = $pick
+    if ($pick) {
+      $p = Await ($pick.TryGetMediaPropertiesAsync()) $propType
+      $state = @{ app = [string]$pick.SourceAppUserModelId; title = [string]$p.Title;
+                  artist = [string]$p.Artist; album = [string]$p.AlbumTitle;
+                  status = [string]$pick.GetPlaybackInfo().PlaybackStatus } | ConvertTo-Json -Compress
+    } else { $state = '{"status":"None"}' }
+  } catch { $state = (@{ status = 'Error'; error = [string]$_ } | ConvertTo-Json -Compress) }
+  if ($state -ne $last) {
+    [Console]::Out.WriteLine($state)
+    [Console]::Out.Flush()
+    $last = $state
+  }
+  Start-Sleep -Milliseconds 400
+}
+"""
+
+
+class Media:
+    """The PowerShell helper, kept running. `events` gets each new state (a dict with
+    status, title, artist, album, app); status is Playing, Paused, Stopped, Changing,
+    Opened, Closed, None or Error."""
+
+    def __init__(self, log):
+        self.log = log
+        self.events = queue.Queue()
+        self.process = None
+        self.lock = threading.Lock()
+        self.stopped = False
+        self.started_at = 0.0
+
+    def start(self):
+        with self.lock:
+            if self.stopped or (self.process and self.process.poll() is None):
+                return
+            if time.time() - self.started_at < 10:
+                return  # it just died: don't spin
+            self.started_at = time.time()
+            encoded = base64.b64encode(PS_SCRIPT.encode("utf-16-le")).decode("ascii")
+            try:
+                self.process = subprocess.Popen(
+                    ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                     "Bypass", "-EncodedCommand", encoded],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    creationflags=NO_WINDOW)
+            except OSError:
+                self.log.exception("music: could not start PowerShell")
+                self.process = None
+                return
+            threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
+
+    def read(self, process):
+        for raw in process.stdout:
+            try:
+                state = json.loads(raw.decode("utf-8", "replace"))
+            except ValueError:
+                continue
+            if isinstance(state, dict):
+                if state.get("status") == "Error":
+                    self.log.warning("music: %s", state.get("error"))
+                self.events.put(state)
+        self.events.put({"status": "None"})
+
+    def send(self, command):
+        """toggle, play, pause, next or prev, to the session that's showing."""
+        self.start()
+        with self.lock:
+            process = self.process
+        if not process or process.poll() is not None:
+            return False
+        try:
+            process.stdin.write(command.encode("ascii") + b"\n")
+            process.stdin.flush()
+            return True
+        except OSError:
+            return False
+
+    def alive(self):
+        return bool(self.process and self.process.poll() is None)
+
+    def stop(self):
+        self.stopped = True
+        process = self.process
+        if process and process.poll() is None:
+            try:
+                process.stdin.write(b"quit\n")
+                process.stdin.flush()
+                process.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                process.kill()
+
+
+def volume(step):
+    """Windows' own volume keys: "up", "down" or "mute" (shows the usual pop-up)."""
+    key = {"up": 0xAF, "down": 0xAE, "mute": 0xAD}[step]
+    user32 = ctypes.windll.user32
+    for _ in range(1 if step == "mute" else 3):  # one key press is 2%
+        user32.keybd_event(key, 0, 0, 0)
+        user32.keybd_event(key, 0, 2, 0)
+
+
+# -- the default speakers (Core Audio, through COM by hand)
+
+class GUID(ctypes.Structure):
+    _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD),
+                ("Data4", ctypes.c_ubyte * 8)]
+
+    def __init__(self, text):
+        super().__init__()
+        ctypes.oledll.ole32.CLSIDFromString(text, ctypes.byref(self))
+
+
+class PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("fmtid", GUID), ("pid", wt.DWORD)]
+
+
+class PROPVARIANT(ctypes.Structure):
+    _fields_ = [("vt", wt.USHORT), ("r1", wt.USHORT), ("r2", wt.USHORT), ("r3", wt.USHORT),
+                ("value", ctypes.c_void_p), ("extra", ctypes.c_void_p)]
+
+
+CLSID_ENUMERATOR = "{BCDE0395-E52F-467C-8E3D-C4579291692E}"
+IID_ENUMERATOR = "{A95664D2-9614-4F35-A746-DE8DB63617E6}"
+NAME_KEY = ("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14)       # friendly name
+FORM_KEY = ("{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E}", 0)        # form factor
+WORN = {3, 5}            # form factors: headphones, headset
+VT_LPWSTR, VT_UI4 = 31, 19
+
+
+def call(obj, index, *args, argtypes=()):
+    """Call method `index` of a COM interface pointer; returns the HRESULT."""
+    vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    proto = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)
+    return proto(vtable[index])(obj, *args)
+
+
+def release(obj):
+    if obj:
+        call(obj, 2)
+
+
+def read_key(store, key):
+    pk = PROPERTYKEY(GUID(key[0]), key[1])
+    value = PROPVARIANT()
+    try:
+        call(store, 5, ctypes.byref(pk), ctypes.byref(value),
+             argtypes=(ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT)))
+        if value.vt == VT_LPWSTR and value.value:
+            return ctypes.wstring_at(value.value)
+        if value.vt == VT_UI4:
+            return (value.value or 0) & 0xFFFFFFFF
+        return None
+    finally:
+        ctypes.oledll.ole32.PropVariantClear(ctypes.byref(value))
+
+
+def default_output():
+    """(id, name, worn) for the speakers Windows plays to now, or None. COM must be
+    started on this thread."""
+    ole32 = ctypes.oledll.ole32
+    enum, device, store = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    try:
+        ole32.CoCreateInstance(ctypes.byref(GUID(CLSID_ENUMERATOR)), None, 1,
+                               ctypes.byref(GUID(IID_ENUMERATOR)), ctypes.byref(enum))
+        # GetDefaultAudioEndpoint(eRender, eMultimedia)
+        call(enum, 4, 0, 1, ctypes.byref(device),
+             argtypes=(ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)))
+        ident = ctypes.c_wchar_p()
+        call(device, 5, ctypes.byref(ident), argtypes=(ctypes.POINTER(ctypes.c_wchar_p),))
+        device_id = ident.value
+        ole32.CoTaskMemFree(ident)
+        call(device, 4, 0, ctypes.byref(store),       # OpenPropertyStore(STGM_READ)
+             argtypes=(wt.DWORD, ctypes.POINTER(ctypes.c_void_p)))
+        name = read_key(store, NAME_KEY) or "Speakers"
+        form = read_key(store, FORM_KEY)
+        worn = form in WORN or "headphone" in name.lower() or "buds" in name.lower()
+        return device_id, name, worn
+    except OSError:
+        return None  # no speakers at all, say
+    finally:
+        for obj in (store, device, enum):
+            release(obj)
+
+
+class Outputs:
+    """Watches the default speakers on its own thread; `events` gets (id, name, worn)
+    each time they change (None when there are none)."""
+
+    def __init__(self, log):
+        self.log = log
+        self.events = queue.Queue()
+        self.stopped = False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            ctypes.oledll.ole32.CoInitializeEx(None, 2)  # apartment threaded
+        except OSError:
+            pass
+        last = object()
+        while not self.stopped:
+            try:
+                now = default_output()
+            except Exception:
+                self.log.exception("music: could not read the speakers")
+                now = None
+            if now != last:
+                self.events.put(now)
+                last = now
+            time.sleep(OUTPUT_EVERY)
+
+    def stop(self):
+        self.stopped = True
+
+
+# -- the player window
+
+def edge():
+    for path in EDGE_PATHS:
+        if path.exists():
+            return str(path)
+    return None
+
+
+def find_song(query):
+    """The YouTube video id of the top search result for `query`, or None."""
+    url = "https://www.youtube.com/results?" + urllib.parse.urlencode(
+        {"search_query": query})
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+        "Accept-Language": "en"})
+    with urllib.request.urlopen(request, timeout=10) as reply:
+        page = reply.read().decode("utf-8", "replace")
+    found = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})"', page)
+    return found.group(1) if found else None
+
+
+def song_url(video):
+    return f"https://music.youtube.com/watch?v={video}"
+
+
+def search_url(query):
+    return "https://music.youtube.com/search?" + urllib.parse.urlencode({"q": query})
+
+
+def player_windows():
+    """Blip's YouTube Music windows: Edge app windows (no "Edge" in the title)."""
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def each(hwnd, _):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        kind = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, kind, 64)
+        if kind.value != "Chrome_WidgetWin_1":
+            return True
+        title = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, title, 512)
+        if "YouTube Music" in title.value and "Edge" not in title.value:
+            found.append(hwnd)
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found
+
+
+def first_time():
+    """True until the player's profile exists (you haven't signed in through it yet)."""
+    return not PROFILE.exists()
+
+
+def open_player(url, log):
+    """Close Blip's player window if one is open and open `url` in a new one. False if
+    Edge is missing. (Edge won't start a song in a minimised window, so the window is
+    only tucked away once the music is playing: see hide_player.)"""
+    exe = edge()
+    if not exe:
+        return False
+    for hwnd in player_windows():
+        ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.Popen([exe, f"--user-data-dir={PROFILE}", "--no-first-run",
+                          "--no-default-browser-check",
+                          "--autoplay-policy=no-user-gesture-required",
+                          # Play even when covered, minimised or the screen is off.
+                          "--disable-backgrounding-occluded-windows",
+                          "--disable-background-media-suspend",
+                          "--disable-renderer-backgrounding",
+                          "--disable-features=CalculateNativeWinOcclusion",
+                          f"--app={url}", "--window-size=1000,720"],
+                         creationflags=NO_WINDOW)
+    except OSError:
+        log.exception("music: could not start Edge")
+        return False
+    return True
+
+
+def hide_player():
+    """Minimise the player window (the music keeps playing)."""
+    for hwnd in player_windows():
+        ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE
+
+
+def show_player():
+    """Bring the player window forward. False if there isn't one."""
+    windows = player_windows()
+    user32 = ctypes.windll.user32
+    for hwnd in windows:
+        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        user32.SetForegroundWindow(hwnd)
+    return bool(windows)
+
+
+def ours(state):
+    """True if this state is from Edge (where Blip's player runs)."""
+    return "edge" in (state.get("app") or "").lower()
+
+
+def now_text(state):
+    title, artist = (state.get("title") or "").strip(), (state.get("artist") or "").strip()
+    if artist.endswith(" - Topic"):
+        artist = artist[:-8]
+    return f"{title} \u2014 {artist}" if title and artist else title
+
+
+def has_song(state):
+    return bool(state and state.get("title")
+                and state.get("status") in ("Playing", "Paused", "Changing"))
+
+
+class Listener:
+    """Mixed into the main Blip: music commands, the now-playing card and strip, the
+    music antic while a song plays, and pausing when the headphones drop off."""
+
+    def init_music(self, settings, log):
+        import tkinter as tk
+        self.music_log = log
+        self.music_say = tk.BooleanVar(value=bool(settings.get("music_say", True)))
+        self.music_guard = tk.BooleanVar(value=bool(settings.get("music_guard", True)))
+        for var in (self.music_say, self.music_guard):
+            var.trace_add("write", lambda *_: self.save())
+        self.media = Media(log)
+        self.media.start()
+        self.outputs = Outputs(log)
+        self.music = {}               # the latest state from Windows
+        self.music_said = None        # the song the last card was about
+        self.output = None            # (id, name, worn) of the default speakers
+        self.output_paused = None     # when Blip paused because they came off
+        self.music_found = queue.Queue()
+        self.music_gone = None        # (state, when) for a song that seems to have stopped
+        self.player_hide = 0.0        # minimise the new player once it plays, until then
+
+    def music_settings(self):
+        return {"music_say": self.music_say.get(), "music_guard": self.music_guard.get()}
+
+    def music_menu(self, menu):
+        menu.add_command(label="Play or pause", command=lambda: self.music_command("toggle"))
+        menu.add_command(label="Next song", command=lambda: self.music_command("next"))
+        menu.add_command(label="Previous song", command=lambda: self.music_command("prev"))
+        menu.add_command(label="Play something\u2026", command=self.music_ask)
+        menu.add_command(label="Play my liked songs",
+                         command=lambda: self.music_command("liked"))
+        menu.add_separator()
+        menu.add_command(label="Show the player", command=lambda: self.music_command("show"))
+        menu.add_command(label="Sign in to YouTube Music",
+                         command=lambda: self.music_open(HOME, sign_in=True))
+        menu.add_separator()
+        menu.add_checkbutton(label="Say what's playing", variable=self.music_say)
+        menu.add_checkbutton(label="Pause when my headphones come off",
+                             variable=self.music_guard)
+
+    def music_ask(self):
+        self.ask_draft = "play "
+        self.open_ask()
+
+    # -- what's going on
+
+    def music_playing(self):
+        music = getattr(self, "music", None)
+        return bool(music and music.get("status") == "Playing" and music.get("title"))
+
+    def music_step(self, now):
+        while True:
+            try:
+                state = self.media.events.get_nowait()
+            except queue.Empty:
+                break
+            if not has_song(state) and has_song(self.music):
+                # Between songs the session vanishes for a moment: wait before believing it.
+                self.music_gone = self.music_gone or (state, now + 3)
+            else:
+                self.music_gone = None
+                self.music_changed(state)
+        if self.music_gone and now > self.music_gone[1]:
+            state, self.music_gone = self.music_gone[0], None
+            self.music_changed(state)
+        while True:
+            try:
+                output = self.outputs.events.get_nowait()
+            except queue.Empty:
+                break
+            self.output_changed(output, now)
+        while True:
+            try:
+                query, url = self.music_found.get_nowait()
+            except queue.Empty:
+                break
+            self.music_open(url)
+        if not self.media.alive():
+            self.media.start()  # it restarts at most every 10 seconds
+
+    def music_changed(self, state):
+        self.music = state
+        song = has_song(state)
+        playing = state.get("status") == "Playing"
+        if self.ask_box:
+            self.ask_box.set_music(now_text(state) if song else "", playing)
+        if not (playing and state.get("title")):
+            return
+        if time.time() < self.player_hide:
+            self.player_hide = 0.0
+            hide_player()
+        key = (state.get("title"), state.get("artist"))
+        if key == self.music_said:
+            return  # the same song, playing again after a pause
+        self.music_said = key
+        if self.music_say.get() and self.music_may_speak():
+            self.say(now_text(state), seconds=6, tag="Now playing", owner="music")
+
+    def music_may_speak(self):
+        if self.ask_box or self.hidden or self.door:
+            return False  # the box shows the song itself
+        if getattr(self, "busy_why", None) == "presenting":
+            return False
+        return not self.bubble_until or self.card_owner == "music"
+
+    def output_changed(self, output, now):
+        before, self.output = self.output, output
+        if before is None:
+            return  # just starting
+        worn_before, worn_now = before[2], bool(output and output[2])
+        if worn_before and not worn_now and self.music_playing() and self.music_guard.get():
+            self.media.send("pause")
+            self.output_paused = now
+            self.music_log.info("music: paused, sound moved from %s to %s", before[1],
+                                output and output[1])
+            self.say("Headphones off, so I paused the music.", seconds=5, tag="Music",
+                     owner="music")
+        elif worn_now and not worn_before and self.output_paused \
+                and now - self.output_paused < 30 * 60 \
+                and self.music.get("status") == "Paused":
+            self.output_paused = None
+            self.media.send("play")
+            self.say("Headphones back. Playing again.", seconds=4, tag="Music",
+                     owner="music")
+
+    # -- doing things
+
+    def music_command(self, op, query=""):
+        song = has_song(self.music)
+        if op == "next?":
+            if song:
+                op = "next"
+            else:
+                self.show_next()
+                return
+        if op in ("toggle", "pause", "next", "prev"):
+            if not song:
+                if op == "toggle":
+                    return self.music_command("any")
+                self.say("Nothing's playing. Try \u201cplay lofi\u201d.", seconds=5,
+                         tag="Music")
+                return
+            self.output_paused = None
+            self.media.send(op)
+        elif op == "play":
+            if song:
+                self.output_paused = None
+                self.media.send("play")
+            else:
+                self.music_command("any")
+        elif op == "any":
+            if song and self.music.get("status") != "Playing":
+                self.media.send("play")
+            elif not song:
+                self.music_open(LIKED)
+        elif op == "liked":
+            self.music_open(LIKED)
+        elif op == "what":
+            if song:
+                self.say(now_text(self.music), seconds=6, tag="Now playing", owner="music")
+            else:
+                self.say("Nothing's playing right now.", seconds=4, tag="Music")
+        elif op in ("louder", "quieter", "mute"):
+            volume({"louder": "up", "quieter": "down", "mute": "mute"}[op])
+        elif op == "show":
+            if not show_player():
+                self.say("The player isn't open. Ask me to play something.", seconds=5,
+                         tag="Music")
+        elif op == "search":
+            self.music_search(query)
+
+    def music_search(self, query):
+        self.say(f"Looking for {query}\u2026", seconds=4, tag="Music", owner="music")
+        log = self.music_log
+
+        def look():
+            try:
+                video = find_song(query)
+            except Exception:
+                log.exception("music: search failed")
+                video = None
+            self.music_found.put((query, song_url(video) if video else search_url(query)))
+
+        threading.Thread(target=look, daemon=True).start()
+
+    def music_open(self, url, sign_in=False):
+        """Play `url` in the player window. The first time, it opens on Google's sign-in
+        page (continuing to the music) and stays in view so you can sign in."""
+        sign_in = sign_in or first_time()
+        if sign_in:
+            url = ("https://accounts.google.com/ServiceLogin?service=youtube&continue="
+                   + urllib.parse.quote(url, safe=""))
+        self.music_said = None
+        self.player_hide = 0.0 if sign_in else time.time() + 120
+        if not open_player(url, self.music_log):
+            self.say("I need Microsoft Edge to play music, and I can't find it.",
+                     seconds=8, tag="Music")
+            return
+        if sign_in:
+            self.say("Sign in to YouTube Music in that window, once, so your Premium and "
+                     "playlists work. After that it stays out of the way.", seconds=14,
+                     tag="Music")
+
+    def stop_music(self):
+        self.media.stop()
+        self.outputs.stop()

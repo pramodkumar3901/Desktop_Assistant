@@ -10,6 +10,9 @@ from datetime import datetime
 
 import blip_brain
 
+MUSIC_OPS = ("search", "any", "liked", "play", "pause", "next", "prev", "what", "louder",
+             "quieter", "mute", "show")
+
 INTERPRET_PROMPT = (
     "You turn one request typed to Blip, a desktop assistant, into one JSON object. "
     "Reply with only that object. Times are local, written \"YYYY-MM-DDTHH:MM\" on a "
@@ -28,6 +31,10 @@ INTERPRET_PROMPT = (
     '"when I say X, ...". The only steps are those four. open takes one app name or path, '
     "file, folder or web address, never arguments or commands. Never invent a path or "
     "address the user didn't give; a well-known Windows app or website is fine.\n"
+    '{"action":"music","op":"search","query":"songs to search YouTube Music for"}  op is '
+    "search, any (some music, no preference), liked (the user's liked songs), play, pause, "
+    "next, prev, what (what's playing), louder, quieter, mute or show (the player); "
+    "query only for search\n"
     '{"action":"clarify","question":"one short question"}  when something needed is '
     "missing or unclear, such as the time\n"
     '{"action":"unsupported","reason":"one short sentence"}  when Blip can\'t do it with '
@@ -124,6 +131,12 @@ def check_command(data, message, now=None):
             return {"action": "clarify", "question": "When should I remind you? That time "
                                                      "has passed or is too far off."}
         return {"action": "reminder", "text": text, "due": due, "repeat": repeat}
+    if action == "music":
+        op = data.get("op")
+        if op not in MUSIC_OPS:
+            raise ValueError(f"unknown music op: {op!r}")
+        query = line(data.get("query"), "query", 200) if op == "search" else ""
+        return {"action": "music", "op": op, "query": query}
     if action == "focus":
         return {"action": "focus", "minutes": whole(data.get("minutes"), 1, 480, "minutes"),
                 "task": " ".join(str(data.get("task") or "").split())[:100]}

@@ -435,6 +435,60 @@ def clean_title(text):
     return text[:1].upper() + text[1:]
 
 
+MUSIC_ANY = {"music", "some music", "something", "a song", "songs", "some songs",
+             "a tune", "some tunes", "tunes"}
+MUSIC_LIKED = {"my liked songs", "liked songs", "my likes", "my favorites", "my favourites",
+               "my favorite songs", "my favourite songs", "my songs", "my music"}
+MUSIC_SAME = r"( the| this)?( music| song| track| songs)?"
+
+
+def read_music(plain):
+    """A music command ("play lofi", "pause", "skip", "what's playing"), or None.
+    "next" alone comes back as op "next?": the next song if music is on, else your
+    next task."""
+    def music(op, query=""):
+        return {"action": "music", "op": op, "query": query}
+
+    if plain in ("pause", "next") or re.fullmatch(r"(pause|stop)" + MUSIC_SAME, plain) \
+            and plain not in ("stop", "stop this"):
+        return music("next?" if plain == "next" else "pause")
+    if re.fullmatch(r"(play|resume|unpause|continue( playing)?)( the)?( music| song)?",
+                    plain) and plain not in ("continue",):
+        return music("play")
+    if re.fullmatch(r"(skip|next)" + MUSIC_SAME + r"|play (the )?next( one| song| track)?"
+                    r"|(next|another|different) (song|track)", plain):
+        return music("next")
+    if re.fullmatch(r"(previous|prev|last)( song| track| one)?|play (the )?(previous|last)"
+                    r"( one| song| track)|(go )?back a (song|track)", plain):
+        return music("prev")
+    if re.fullmatch(r"what'?s( this| that)?( song| track)?( playing| on)?( now)?|"
+                    r"what is (playing|this song)|what (song|music|track) is (this|playing|on)|"
+                    r"(which|what) song is (this|that|playing)|now playing|name (of )?this song",
+                    plain) and plain not in ("what's", "whats", "what's on", "whats on"):
+        return music("what")
+    if re.fullmatch(r"(volume up|louder|turn (it|the music|the volume) up|turn up the "
+                    r"(music|volume))", plain):
+        return music("louder")
+    if re.fullmatch(r"(volume down|quieter|softer|turn (it|the music|the volume) down|"
+                    r"turn down the (music|volume))", plain):
+        return music("quieter")
+    if re.fullmatch(r"(un)?mute( the)?( music| sound| volume)?", plain):
+        return music("mute")
+    if re.fullmatch(r"(show|open)( me)? (the )?(music|youtube music|music player|player)"
+                    r"( window)?", plain):
+        return music("show")
+    found = re.fullmatch(r"(?:play|put on|listen to)(?: me)? (.+?)"
+                         r"(?: on youtube(?: music)?| on yt music)?", plain)
+    if found:
+        query = re.sub(r"^(the song|song|some|a few|a bit of)\s+", "", found.group(1)).strip()
+        if query in MUSIC_ANY:
+            return music("any")
+        if query in MUSIC_LIKED:
+            return music("liked")
+        return music("search", query)
+    return None
+
+
 def read_command(message, routines=(), now=None):
     """What a message typed into the box asks Blip to do, as a dict with an "action".
     {"action": "chat"} is for Claude; {"action": "unclear"} is a request for Blip that
@@ -456,6 +510,10 @@ def read_command(message, routines=(), now=None):
     for name in routines:
         if plain in (name.lower(), f"run {name.lower()}"):
             return {"action": "run_routine", "name": name}
+
+    music = read_music(plain)
+    if music:
+        return music
 
     if re.fullmatch(r"(brief me|(show (me )?)?(my )?(morning )?briefing|"
                     r"what'?s (on )?(for )?today|my day)", plain):

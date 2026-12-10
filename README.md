@@ -165,6 +165,34 @@ doesn't save the picture. Esc cancels.
   Claude with no tools and aren't saved as chats.
 - A website watcher visits the address you gave it.
 
+## Music
+
+Blip plays YouTube Music for you. Type in its box:
+
+- **play** *something*, such as "play lofi beats" or "put on AR Rahman": Blip finds the top
+  song and YouTube Music carries on with similar ones. "play my liked songs" plays your
+  likes, and "play music" picks up where you left off.
+- **pause**, **play**, **next song** (or **skip**), **previous song**, **what's playing**,
+  **louder**, **quieter**, **mute**, **show the player**
+
+The same controls are under **Music** in the menu.
+
+- **Now playing.** When a song starts, Blip names it in a short card. While music plays,
+  Blip wears its headphones with the player in hand and dances now and then.
+- **In Blip's box.** While there's a song, one slim line at the top of the box shows it,
+  with previous, play/pause and next buttons.
+- **Headphones off.** Headphones that pause when you take them off do that on their own.
+  And if the sound moves from your headphones to the speakers (Bluetooth drops, say),
+  Blip pauses the music, then plays again when they come back. Turn this off under
+  **Music**.
+
+YouTube Music runs in its own small Microsoft Edge window, with a separate Edge profile in
+`%LOCALAPPDATA%\Blip\music-profile`. The first time, it opens on Google's sign-in page:
+sign in once so your Premium and playlists work. After that the window minimises itself
+once a song starts. Blip reads and controls the music through Windows' media controls, so
+it also shows songs from Spotify or any other player. To find a song, Blip searches
+YouTube for what you typed.
+
 ## Improve what you select
 
 Select a sentence or more in another app and a button appears beside it. Which one depends
@@ -422,6 +450,7 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 
 - Windows and Python 3 (standard library only, nothing to install)
 - The `claude` command, signed in, or another [AI service](#ai-service)
+- For [music](#music): Microsoft Edge and a YouTube Music account
 
 ## Dialogue language
 

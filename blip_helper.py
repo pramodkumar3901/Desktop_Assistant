@@ -160,6 +160,8 @@ class Assistant:
             self.offer_routine(command, message)
         elif action == "run_routine":
             self.run_routine(command["name"])
+        elif action == "music":
+            self.music_command(command["op"], command["query"])
         elif action == "clarify":
             def answer():
                 self.ask_draft = message + " "
