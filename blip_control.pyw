@@ -3,6 +3,7 @@
 The shortcuts in this folder run this without a console window.
 """
 
+import os
 import subprocess
 import sys
 import time
@@ -12,15 +13,20 @@ HERE = Path(__file__).resolve().parent
 BLIP = HERE / "blip.pyw"
 SETTINGS = HERE / "blip_settings.json"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
+# Windows PowerShell by its full path, so a trimmed PATH can't hide it.
+POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+if not os.path.exists(POWERSHELL):
+    POWERSHELL = "powershell"
 
 
 def blip_processes():
     """IDs of the Python processes running blip.pyw (not this helper)."""
-    script = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+    script = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%' or Name = 'Blip.exe'\" | "
               "Where-Object { $_.CommandLine -match 'blip\\.pyw' -and "
               "$_.CommandLine -notmatch 'blip_control' } | "
               "ForEach-Object { $_.ProcessId }")
-    out = subprocess.run(["powershell", "-NoProfile", "-Command", script],
+    out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", script],
                          capture_output=True, text=True, creationflags=NO_WINDOW).stdout
     return [int(line) for line in out.split() if line.strip().isdigit()]
 
@@ -39,8 +45,10 @@ def stop():
 def start():
     if blip_processes():
         return  # already running
+    own = HERE / "runtime" / "Blip.exe"  # Blip's own Python (tools/make_runtime.py)
     pythonw = Path(sys.executable).with_name("pythonw.exe")
-    subprocess.Popen([str(pythonw if pythonw.exists() else sys.executable), str(BLIP)],
+    exe = own if own.exists() else pythonw if pythonw.exists() else Path(sys.executable)
+    subprocess.Popen([str(exe), str(BLIP)],
                      cwd=HERE, creationflags=subprocess.DETACHED_PROCESS | NO_WINDOW)
 
 

@@ -33,6 +33,11 @@ EDGE_PATHS = [
     / "Microsoft/Edge/Application/msedge.exe",
 ]
 NO_WINDOW = 0x08000000
+# Windows PowerShell by its full path, so a trimmed PATH can't hide it.
+POWERSHELL = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                          "WindowsPowerShell", "v1.0", "powershell.exe")
+if not os.path.exists(POWERSHELL):
+    POWERSHELL = "powershell"
 OUTPUT_EVERY = 1.0       # seconds between looks at the default speakers
 QUIET_CLOSE = 120        # seconds without sound or a playing song before the helper closes
 
@@ -126,7 +131,7 @@ class Media:
             encoded = base64.b64encode(PS_SCRIPT.encode("utf-16-le")).decode("ascii")
             try:
                 self.process = subprocess.Popen(
-                    ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                    [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                      "Bypass", "-EncodedCommand", encoded],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     creationflags=NO_WINDOW)
