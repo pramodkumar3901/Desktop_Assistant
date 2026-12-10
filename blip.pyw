@@ -67,7 +67,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.15.1"
+VERSION = "1.16.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -76,7 +76,8 @@ APP_DIR = Path(__file__).resolve().parent
 UPDATE_NOTE = APP_DIR / "blip_update.json"   # tells the new version it was just installed
 UPDATE_BACKUP = APP_DIR / ".update_backup"
 UPDATE_KEEP = {"blip_settings.json", "blip_alerts.json", "blip.log", "blip_update.json",
-               "blip_recent.json", "blip_data.json", "blip_lines_ml.json"}
+               "blip_recent.json", "blip_data.json", "blip_lines_ml.json",
+               "blip_spotify.json"}
 SETTINGS_FILE = Path(__file__).with_name("blip_settings.json")
 # Where Blip tells blip_hook.py how to reach it: a random port and a secret token.
 ALERTS_FILE = Path(__file__).with_name("blip_alerts.json")

@@ -1,4 +1,5 @@
-"""Blip's music: YouTube Music in its own Edge window, run through Windows' media controls.
+"""Blip's music: YouTube Music or Spotify in its own Edge window, run through Windows'
+media controls (and, for Spotify, its Web API: see blip_spotify).
 
 Nothing here plays sound itself. Edge plays YouTube Music, signed in as you, in a small
 app window with its own profile. Blip reads what's playing and presses play, pause, next
@@ -21,7 +22,10 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import webbrowser
 from pathlib import Path
+
+import blip_spotify
 
 HOME = "https://music.youtube.com/"
 LIKED = "https://music.youtube.com/watch?list=LM"   # your liked songs, as a queue
@@ -368,33 +372,92 @@ def search_url(query):
     return "https://music.youtube.com/search?" + urllib.parse.urlencode({"q": query})
 
 
-def player_windows():
-    """Blip's YouTube Music windows, shown or hidden: Edge app windows (no "Edge" in
-    the title)."""
+BROWSER = {"pid": 0}      # the Edge process running Blip's player profile
+
+
+def find_browser():
+    """Look up the Edge process for Blip's player profile (slow: off the Tk thread)."""
+    script = ("Get-CimInstance Win32_Process -Filter \"name='msedge.exe'\" | Where-Object "
+              f"{{ $_.CommandLine -like '*{PROFILE}*' -and $_.CommandLine -notlike "
+              "'*--type=*' } | Select-Object -First 1 -ExpandProperty ProcessId")
+    try:
+        out = subprocess.run([POWERSHELL, "-NoProfile", "-Command", script],
+                             capture_output=True, text=True, timeout=20,
+                             creationflags=NO_WINDOW).stdout.strip()
+        BROWSER["pid"] = int(out) if out.isdigit() else 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return BROWSER["pid"]
+
+
+def find_browser_soon(delay=0.0):
+    def run():
+        time.sleep(delay)
+        find_browser()
+    threading.Thread(target=run, daemon=True).start()
+
+
+def running(pid):
+    if not pid:
+        return False
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    code = wt.DWORD()
+    alive = kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259
+    kernel32.CloseHandle(handle)
+    return bool(alive)
+
+
+def player_windows(kind=None):
+    """Blip's player windows, shown or hidden: the app windows of its own Edge profile
+    (YouTube Music or the Spotify web player). kind: "youtube", "spotify" or None."""
     user32 = ctypes.windll.user32
+    pid = BROWSER["pid"] if running(BROWSER["pid"]) else 0
     found = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def each(hwnd, _):
         if user32.GetParent(hwnd):
             return True
-        kind = ctypes.create_unicode_buffer(64)
-        user32.GetClassNameW(hwnd, kind, 64)
-        if kind.value != "Chrome_WidgetWin_1":
+        kind_buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, kind_buf, 64)
+        if kind_buf.value != "Chrome_WidgetWin_1":
             return True
         title = ctypes.create_unicode_buffer(512)
         user32.GetWindowTextW(hwnd, title, 512)
-        if "YouTube Music" in title.value and "Edge" not in title.value:
-            found.append(hwnd)
+        text = title.value
+        if not text:
+            return True
+        if pid:
+            owner = wt.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            mine = owner.value == pid
+        else:  # don't know the process yet: go by the title
+            mine = ("YouTube Music" in text or "Spotify" in text) and "Edge" not in text
+        if mine:
+            found.append((hwnd, "youtube" if "YouTube Music" in text else "spotify"))
         return True
 
     user32.EnumWindows(each, 0)
-    return found
+    return [hwnd for hwnd, k in found if kind in (None, k)]
 
 
-def first_time():
-    """True until the player's profile exists (you haven't signed in through it yet)."""
-    return not PROFILE.exists()
+def first_time(service="youtube"):
+    """True until you've been shown that service's sign-in in the player."""
+    if (PROFILE / f"blip-{service}-signed-in").exists():
+        return False
+    if service == "youtube" and (PROFILE / "Default").exists() \
+            and not list(PROFILE.glob("blip-*-signed-in")):
+        mark_signed_in("youtube")  # a player profile from before Spotify: YouTube's
+        return False
+    return True
+
+
+def mark_signed_in(service):
+    PROFILE.mkdir(parents=True, exist_ok=True)
+    (PROFILE / f"blip-{service}-signed-in").touch()
 
 
 def open_player(url, log):
@@ -404,7 +467,7 @@ def open_player(url, log):
     exe = edge()
     if not exe:
         return False
-    for hwnd in player_windows():
+    for hwnd in player_windows():  # one player at a time, whichever service
         ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
     PROFILE.mkdir(parents=True, exist_ok=True)
     try:
@@ -421,6 +484,7 @@ def open_player(url, log):
     except OSError:
         log.exception("music: could not start Edge")
         return False
+    find_browser_soon(4)
     return True
 
 
@@ -429,6 +493,10 @@ def hide_player():
     playing; show_player brings it back)."""
     for hwnd in player_windows():
         ctypes.windll.user32.ShowWindow(hwnd, 0)  # SW_HIDE
+
+
+def player_shown():
+    return any(ctypes.windll.user32.IsWindowVisible(h) for h in player_windows())
 
 
 def show_player():
@@ -445,6 +513,9 @@ def show_player():
 def ours(state):
     """True if this state is from Edge (where Blip's player runs)."""
     return "edge" in (state.get("app") or "").lower()
+
+
+SERVICES = {"youtube": "YouTube Music", "spotify": "Spotify"}
 
 
 def now_text(state):
@@ -482,9 +553,19 @@ class Listener:
         self.player_hide = 0.0        # hide the new player once it plays, until then
         self.music_sent = 0.0         # when Blip last pressed play, pause, next...
         self.worn_paused = False      # the headphones paused it (taken off)
+        service = settings.get("music_service")
+        self.music_service = tk.StringVar(value=service if service in SERVICES else "youtube")
+        self.music_service.trace_add("write", lambda *_: self.save())
+        self.player_visible = tk.BooleanVar(value=False)
+        self.spotify = blip_spotify.Spotify(log)
+        self.spotify_events = queue.Queue()
+        self.spotify_pending = None   # a request waiting for Spotify's setup or sign-in
+        self.spotify_box = None
+        find_browser_soon()
 
     def music_settings(self):
-        return {"music_say": self.music_say.get(), "music_guard": self.music_guard.get()}
+        return {"music_say": self.music_say.get(), "music_guard": self.music_guard.get(),
+                "music_service": self.music_service.get()}
 
     def music_menu(self, menu):
         menu.add_command(label="Play or pause", command=lambda: self.music_command("toggle"))
@@ -494,13 +575,29 @@ class Listener:
         menu.add_command(label="Play my liked songs",
                          command=lambda: self.music_command("liked"))
         menu.add_separator()
-        menu.add_command(label="Show the player", command=lambda: self.music_command("show"))
+        menu.add_checkbutton(label="Show the player", variable=self.player_visible,
+                             command=self.toggle_player)
+        menu.configure(postcommand=lambda: self.player_visible.set(player_shown()))
+        menu.add_separator()
+        for key, label in SERVICES.items():
+            menu.add_radiobutton(label=f"Play from {label}", value=key,
+                                 variable=self.music_service)
         menu.add_command(label="Sign in to YouTube Music",
                          command=lambda: self.music_open(HOME, sign_in=True))
+        menu.add_command(label="Set up Spotify…", command=self.spotify_setup)
+        menu.add_command(label="Sign in to Spotify again", command=self.spotify_connect)
         menu.add_separator()
         menu.add_checkbutton(label="Say what's playing", variable=self.music_say)
         menu.add_checkbutton(label="Pause when my headphones come off",
                              variable=self.music_guard)
+
+    def toggle_player(self):
+        """The menu's Show the player: show it, or hide it again."""
+        if self.player_visible.get():
+            self.music_command("show")
+        else:
+            self.music_command("hide")
+        self.player_visible.set(player_shown())
 
     def music_ask(self):
         self.ask_draft = "play "
@@ -539,6 +636,12 @@ class Listener:
             except queue.Empty:
                 break
             self.music_open(url)
+        while True:
+            try:
+                event = self.spotify_events.get_nowait()
+            except queue.Empty:
+                break
+            self.spotify_event(event)
         self.music_helper(now)
 
     def music_helper(self, now):
@@ -638,8 +741,11 @@ class Listener:
                  seconds=6, tag="Music")
         return True
 
-    def music_command(self, op, query=""):
+    def music_command(self, op, query="", service=None):
         song = has_song(self.music)
+        if op in ("search", "liked") or op == "any" and not song:
+            if (service or self.music_service.get()) == "spotify":
+                return self.spotify_request(op, query)
         if op == "next?":
             if song:
                 op = "next"
@@ -679,6 +785,9 @@ class Listener:
             if not show_player():
                 self.say("The player isn't open. Ask me to play something.", seconds=5,
                          tag="Music")
+        elif op == "hide":
+            self.player_hide = 0.0
+            hide_player()
         elif op == "search":
             self.music_search(query)
 
@@ -699,8 +808,9 @@ class Listener:
     def music_open(self, url, sign_in=False):
         """Play `url` in the player window. The first time, it opens on Google's sign-in
         page (continuing to the music) and stays in view so you can sign in."""
-        sign_in = sign_in or first_time()
+        sign_in = sign_in or first_time("youtube")
         if sign_in:
+            mark_signed_in("youtube")
             url = ("https://accounts.google.com/ServiceLogin?service=youtube&continue="
                    + urllib.parse.quote(url, safe=""))
         self.music_said = None
@@ -714,6 +824,123 @@ class Listener:
                      "playlists work. After that it stays out of the way.", seconds=14,
                      tag="Music")
 
+    # -- Spotify
+
+    def spotify_setup(self):
+        """Once: a free Spotify app of your own gives Blip a Client ID to sign in with."""
+        def copy_redirect():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(blip_spotify.REDIRECT)
+            self.say("Copied. Paste it as the Redirect URI.", seconds=4, tag="Spotify")
+
+        self.card("To play from Spotify, I need a Spotify app of your own (free, once):\n"
+                  "1. Open the dashboard, sign in and create an app (any name).\n"
+                  f"2. Redirect URI: {blip_spotify.REDIRECT}\n"
+                  "3. Tick Web API, save, and copy the app's Client ID.",
+                  tag="Set up Spotify", seconds=180,
+                  buttons=[("Open dashboard", lambda: webbrowser.open(blip_spotify.DASHBOARD)),
+                           ("Copy redirect URI", copy_redirect),
+                           ("Paste Client ID", self.spotify_ask_client)])
+
+    def spotify_ask_client(self):
+        import blip_chat
+        if self.spotify_box:
+            self.spotify_box.focus()
+            return
+
+        def take(text):
+            if not self.spotify.set_client(text):
+                self.say("That doesn't look like a Client ID (32 letters and numbers).",
+                         seconds=6, tag="Spotify")
+                return False
+            self.root.after(200, self.spotify_connect)
+            return True
+
+        def closed(_left):
+            self.spotify_box = None
+
+        colors, fonts = self.chat_style()
+        self.spotify_box = blip_chat.AskBox(self.root, colors, fonts, self.upx(270), "",
+                                            take, [], closed, title="SPOTIFY CLIENT ID")
+        self.spotify_box.place(int(self.x) + self.w // 2,
+                               int(self.area()[3] - self.h + self.head_y), self.area())
+        self.spotify_box.focus()
+
+    def spotify_connect(self):
+        """Spotify's sign-in and consent page, in the player window."""
+        if not self.spotify.client_id():
+            return self.spotify_setup()
+        url = self.spotify.sign_in(self.spotify_events)
+        self.player_hide = 0.0
+        if not open_player(url, self.music_log):
+            self.say("I need Microsoft Edge to play music, and I can't find it.",
+                     seconds=8, tag="Music")
+            return
+        mark_signed_in("spotify")
+        self.say("Sign in to Spotify in that window and agree, so I can play your music. "
+                 "It's Spotify's own page: I never see your password.", seconds=14,
+                 tag="Spotify")
+
+    def spotify_request(self, op, query):
+        """Play on Spotify: a search, your liked songs, or where you left off."""
+        if not self.spotify.client_id():
+            self.spotify_pending = (op, query)
+            return self.spotify_setup()
+        if not self.spotify.connected():
+            self.spotify_pending = (op, query)
+            return self.spotify_connect()
+        self.say(f"Looking on Spotify for {query}\u2026" if op == "search"
+                 else "Starting Spotify\u2026", seconds=4, tag="Spotify", owner="music")
+        spotify, events = self.spotify, self.spotify_events
+
+        def run():
+            try:
+                device = spotify.web_player()
+                if not device:
+                    events.put(("open",))
+                    device = spotify.wait_for_player()
+                if not device:
+                    events.put(("error", "The Spotify web player didn't come up. Show the "
+                                         "player and check it's signed in."))
+                    return
+                if op == "search":
+                    hit = spotify.find(query)
+                    if not hit:
+                        events.put(("error", f"Spotify found nothing for {query}."))
+                        return
+                    spotify.play(device, uris=[hit[0]])
+                elif op == "liked":
+                    spotify.play(device, context=spotify.liked())
+                else:
+                    try:
+                        spotify.play(device)  # where you left off
+                    except blip_spotify.SpotifyError:
+                        spotify.play(device, context=spotify.liked())
+            except blip_spotify.SpotifyError as error:
+                events.put(("error", f"Spotify said: {error}"))
+            except Exception as error:
+                self.music_log.exception("spotify: request failed")
+                events.put(("error", f"I couldn't reach Spotify ({error})."))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def spotify_event(self, event):
+        kind = event[0]
+        if kind == "open":
+            self.music_said = None
+            self.player_hide = time.time() + 120
+            open_player(blip_spotify.WEB_PLAYER, self.music_log)
+        elif kind == "connected":
+            self.jump()
+            self.say("Connected to Spotify!", seconds=4, tag="Spotify")
+            pending, self.spotify_pending = self.spotify_pending, None
+            if pending:
+                self.root.after(4000, lambda: self.spotify_request(*pending))
+        elif kind == "error":
+            self.mood("worried", 3)
+            self.say(event[1], seconds=8, tag="Spotify")
+
     def stop_music(self):
+        self.spotify.stop_listening()
         self.media.stop()
         self.outputs.stop()

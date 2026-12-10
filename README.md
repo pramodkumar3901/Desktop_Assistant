@@ -167,13 +167,14 @@ doesn't save the picture. Esc cancels.
 
 ## Music
 
-Blip plays YouTube Music for you. Type in its box:
+Blip plays YouTube Music or Spotify for you. Type in its box:
 
 - **play** *something*, such as "play lofi beats" or "put on AR Rahman": Blip finds the top
   song and YouTube Music carries on with similar ones. "play my liked songs" plays your
-  likes, and "play music" picks up where you left off.
+  likes, and "play music" picks up where you left off. Add "on spotify" or "on youtube"
+  to choose for that one request; otherwise **Music > Play from** decides.
 - **pause**, **play**, **next song** (or **skip**), **previous song**, **what's playing**,
-  **louder**, **quieter**, **mute**, **show the player**
+  **louder**, **quieter**, **mute**, **show the player**, **hide the player**
 
 The same controls are under **Music** in the menu.
 
@@ -190,10 +191,26 @@ The same controls are under **Music** in the menu.
 YouTube Music runs in its own small Microsoft Edge window, with a separate Edge profile in
 `%LOCALAPPDATA%\Blip\music-profile`. The first time, it opens on Google's sign-in page:
 sign in once so your Premium and playlists work. After that the window hides itself, off the
-taskbar too, once a song starts: **Show the player** brings it back. Blip reads and controls the music through Windows' media controls, so
+taskbar too, once a song starts. **Music > Show the player** shows or hides it again. Blip reads and controls the music through Windows' media controls, so
 it also shows songs from Spotify or any other player. That reader starts only while your speakers
 play something and closes after two quiet minutes, so it costs no memory the rest of the time. To find a song, Blip searches
 YouTube for what you typed.
+
+### Spotify
+
+Spotify plays in the same hidden window, as the Spotify web player. It needs **Spotify
+Premium** (only Premium lets an app start songs) and a one-time setup, which Blip walks you
+through when you first ask for Spotify (or **Music > Set up Spotify**):
+
+1. At the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an
+   app (any name), with the redirect URI `http://127.0.0.1:43879/callback` and **Web API**
+   ticked, and copy its **Client ID**.
+2. Paste it into Blip. Blip opens Spotify's own sign-in and consent page in the player
+   window: agree there. Blip never sees your password, and there's no secret key.
+
+Blip then finds songs with Spotify's search and starts them on the web player. Its sign-in
+is kept in `blip_spotify.json` (never in git or updates); **Sign in to Spotify again**
+redoes it.
 
 ## Improve what you select
 
