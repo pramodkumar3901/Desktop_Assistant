@@ -93,8 +93,10 @@ class Pill:
         self.box = None          # (left, top, right, bottom) on screen while shown
         self.actions = {}
 
-    def show(self, near, area, scale, text=None, body=None, rows=(), title=None):
-        """near: the rectangle to sit under. rows: lists of (label, action, primary)."""
+    def show(self, near, area, scale, text=None, body=None, rows=(), title=None,
+             on_close=None):
+        """near: the rectangle to sit under. rows: lists of (label, action, primary).
+        on_close: a small × in the top-right corner runs it."""
         s, c, st = scale, self.canvas, self.style
         colors, fonts = st["colors"], st["fonts"]
         pad, gap = s(8), s(5)
@@ -137,10 +139,27 @@ class Pill:
                 x += bw + gap
             width = max(width, x - gap - pad)
             y += s(19) + gap
-        w, h = int(width + 2 * pad), int(y - gap + pad)
+        cross = s(14) if on_close else 0   # room for the × beside the first line
+        w, h = int(width + 2 * pad + cross + (gap if cross else 0)), int(y - gap + pad)
         shape = self.round(0, 0, w - 1, h - 1, s(10), fill=colors["card"],
                            outline=colors["border"])
         c.tag_lower(shape)
+        if on_close:
+            cx, cy, r = w - pad - cross / 2, pad + s(19) / 2, s(7)
+            hit = c.create_oval(cx - r, cy - r, cx + r, cy + r, fill=colors["card"],
+                                outline="", tags=("close", "closebg"))
+            c.create_text(cx, cy, text="\u00d7", font=fonts["button"], fill=colors["muted"],
+                          tags=("close", "closetext"))
+            c.tag_bind("close", "<Enter>", lambda e: (
+                c.itemconfig("closebg", fill=colors["raised"]),
+                c.itemconfig("closetext", fill=colors["text"]), c.config(cursor="hand2")))
+            c.tag_bind("close", "<Leave>", lambda e: (
+                c.itemconfig("closebg", fill=colors["card"]),
+                c.itemconfig("closetext", fill=colors["muted"]), c.config(cursor="")))
+            c.tag_bind("close", "<ButtonRelease-1>", lambda e: self.win.after_idle(on_close))
+            self.actions["\u00d7"] = on_close
+            c.tag_raise(hit)
+            c.tag_raise("closetext")
         c.config(width=w, height=h)
         left, top, right, floor = area
         x1, y1, x2, y2 = near
@@ -312,8 +331,7 @@ class Improver:
                 label = "\u2728 Improve" + note
             else:
                 label = f"Translate to {job['language']}"
-            rows = [[(label, self.improve_now, True),
-                     ("\u00d7", self.close_improve, False)]]
+            rows = [[(label, self.improve_now, True)]]
         elif stage == "busy":
             if job["tone"] == TRANSLATE:
                 text = f"Translating to {job['language']}…"
@@ -344,11 +362,14 @@ class Improver:
             row = [("Copy", self.copy_suggestion, True), second]
             if translated and len(job["result"].strip()) > PREVIEW_CHARS:
                 row.append(("Read it all", self.read_all, False))
-            rows = [row + [("Close", self.close_improve, False)]]
+            rows = [row]
         elif stage == "error":
-            rows = job.get("error_rows") or [[("Close", self.close_improve, False)]]
+            rows = job.get("error_rows") or []
+        # The corner × closes the box at every stage: what's in your text stays as it
+        # is, and a rewrite still on its way is dropped.
         self.pill.show(job["near"], self.area_at(job["near"]), self.upx, text, body,
-                       rows, title)
+                       rows, title,
+                       on_close=self.cancel_improve if stage == "busy" else self.close_improve)
 
     def area_at(self, near):
         index = self.screen_at(int(near[0]), int(near[1]))
@@ -386,7 +407,7 @@ class Improver:
         job = self.improving
         brain = blip_providers.current()
         if not brain.find():
-            job["error_rows"] = [[("Close", self.close_improve, False)]]
+            job["error_rows"] = []
             self.show_stage("error", f"I can't find the {brain.program} command.")
             return
         job["asked"] += 1
@@ -419,8 +440,7 @@ class Improver:
 
             def again():
                 self.ask_rewrite(job["retry"])
-            job["error_rows"] = [[("Try again", again, True),
-                                  ("Close", self.close_improve, False)]]
+            job["error_rows"] = [[("Try again", again, True)]]
             self.show_stage("error", f"{blip_providers.current().label} didn't answer. "
                                      "Your text hasn't changed.")
             return
@@ -465,7 +485,7 @@ class Improver:
             self.put_on_clipboard(wanted)
             self.show_stage("note", "Copied. Paste it with Ctrl+V.")
         label = "Copy original" if original else "Copy"
-        job["error_rows"] = [[(label, copy, True), ("Close", self.close_improve, False)]]
+        job["error_rows"] = [[(label, copy, True)]]
         if original and problem != "unsure":
             reason += " Your app's undo (Ctrl+Z) may also bring it back."
         self.show_stage("error", reason)
