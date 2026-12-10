@@ -34,6 +34,7 @@ EDGE_PATHS = [
 ]
 NO_WINDOW = 0x08000000
 OUTPUT_EVERY = 1.0       # seconds between looks at the default speakers
+QUIET_CLOSE = 120        # seconds without sound or a playing song before the helper closes
 
 # One PowerShell process reads Windows' media sessions in a loop. It prints the state as
 # one line of JSON whenever it changes, and takes commands (toggle, play, pause, next,
@@ -59,6 +60,22 @@ $pending = $in.ReadLineAsync()
 $last = ''
 $target = $null
 while ($true) {
+  try {
+    $sessions = @($mgr.GetSessions())
+    $current = $mgr.GetCurrentSession()
+    $pick = $sessions | Where-Object { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' } |
+      Sort-Object { if ($current -and $_.SourceAppUserModelId -eq $current.SourceAppUserModelId) { 0 } else { 1 } } |
+      Select-Object -First 1
+    if (-not $pick) { $pick = $current }
+    if (-not $pick -and $sessions.Count) { $pick = $sessions[0] }
+    $target = $pick
+    if ($pick) {
+      $p = Await ($pick.TryGetMediaPropertiesAsync()) $propType
+      $state = @{ app = [string]$pick.SourceAppUserModelId; title = [string]$p.Title;
+                  artist = [string]$p.Artist; album = [string]$p.AlbumTitle;
+                  status = [string]$pick.GetPlaybackInfo().PlaybackStatus } | ConvertTo-Json -Compress
+    } else { $state = '{"status":"None"}' }
+  } catch { $state = (@{ status = 'Error'; error = [string]$_ } | ConvertTo-Json -Compress) }
   if ($pending.IsCompleted) {
     $cmd = $pending.Result
     if ($cmd -eq $null -or $cmd -eq 'quit') { break }
@@ -76,22 +93,6 @@ while ($true) {
     }
     $pending = $in.ReadLineAsync()
   }
-  try {
-    $sessions = @($mgr.GetSessions())
-    $current = $mgr.GetCurrentSession()
-    $pick = $sessions | Where-Object { $_.GetPlaybackInfo().PlaybackStatus -eq 'Playing' } |
-      Sort-Object { if ($current -and $_.SourceAppUserModelId -eq $current.SourceAppUserModelId) { 0 } else { 1 } } |
-      Select-Object -First 1
-    if (-not $pick) { $pick = $current }
-    if (-not $pick -and $sessions.Count) { $pick = $sessions[0] }
-    $target = $pick
-    if ($pick) {
-      $p = Await ($pick.TryGetMediaPropertiesAsync()) $propType
-      $state = @{ app = [string]$pick.SourceAppUserModelId; title = [string]$p.Title;
-                  artist = [string]$p.Artist; album = [string]$p.AlbumTitle;
-                  status = [string]$pick.GetPlaybackInfo().PlaybackStatus } | ConvertTo-Json -Compress
-    } else { $state = '{"status":"None"}' }
-  } catch { $state = (@{ status = 'Error'; error = [string]$_ } | ConvertTo-Json -Compress) }
   if ($state -ne $last) {
     [Console]::Out.WriteLine($state)
     [Console]::Out.Flush()
@@ -137,6 +138,8 @@ class Media:
 
     def read(self, process):
         for raw in process.stdout:
+            if getattr(process, "rested", False):
+                return  # closed on purpose: what Blip knew still stands
             try:
                 state = json.loads(raw.decode("utf-8", "replace"))
             except ValueError:
@@ -145,7 +148,8 @@ class Media:
                 if state.get("status") == "Error":
                     self.log.warning("music: %s", state.get("error"))
                 self.events.put(state)
-        self.events.put({"status": "None"})
+        if not getattr(process, "rested", False):
+            self.events.put({"status": "None"})
 
     def send(self, command):
         """toggle, play, pause, next or prev, to the session that's showing."""
@@ -163,6 +167,19 @@ class Media:
 
     def alive(self):
         return bool(self.process and self.process.poll() is None)
+
+    def rest(self):
+        """Close the helper for now; start() or send() brings it back."""
+        process, self.process = self.process, None
+        self.started_at = 0.0
+        if process:
+            process.rested = True
+        if process and process.poll() is None:
+            try:
+                process.stdin.write(b"quit\n")
+                process.stdin.flush()
+            except OSError:
+                process.kill()
 
     def stop(self):
         self.stopped = True
@@ -207,6 +224,7 @@ class PROPVARIANT(ctypes.Structure):
 
 CLSID_ENUMERATOR = "{BCDE0395-E52F-467C-8E3D-C4579291692E}"
 IID_ENUMERATOR = "{A95664D2-9614-4F35-A746-DE8DB63617E6}"
+IID_METER = "{C02216F6-8C67-4B5B-9D00-D008E73E0064}"     # IAudioMeterInformation
 NAME_KEY = ("{A45C254E-DF1C-4EFD-8020-67D146A850E0}", 14)       # friendly name
 FORM_KEY = ("{1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E}", 0)        # form factor
 WORN = {3, 5}            # form factors: headphones, headset
@@ -242,10 +260,12 @@ def read_key(store, key):
 
 
 def default_output():
-    """(id, name, worn) for the speakers Windows plays to now, or None. COM must be
-    started on this thread."""
+    """((id, name, worn), loudness) for the speakers Windows plays to now, or
+    (None, 0.0). Loudness is the peak level right now, 0 when nothing plays. COM must
+    be started on this thread."""
     ole32 = ctypes.oledll.ole32
     enum, device, store = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    meter = ctypes.c_void_p()
     try:
         ole32.CoCreateInstance(ctypes.byref(GUID(CLSID_ENUMERATOR)), None, 1,
                                ctypes.byref(GUID(IID_ENUMERATOR)), ctypes.byref(enum))
@@ -261,22 +281,32 @@ def default_output():
         name = read_key(store, NAME_KEY) or "Speakers"
         form = read_key(store, FORM_KEY)
         worn = form in WORN or any(word in name.lower() for word in WORN_WORDS)
-        return device_id, name, worn
+        peak = ctypes.c_float(0.0)
+        try:
+            call(device, 3, ctypes.byref(GUID(IID_METER)), 23, None, ctypes.byref(meter),
+                 argtypes=(ctypes.POINTER(GUID), wt.DWORD, ctypes.c_void_p,
+                           ctypes.POINTER(ctypes.c_void_p)))           # Activate
+            call(meter, 3, ctypes.byref(peak), argtypes=(ctypes.POINTER(ctypes.c_float),))
+        except OSError:
+            pass
+        return (device_id, name, worn), peak.value
     except OSError:
-        return None  # no speakers at all, say
+        return None, 0.0  # no speakers at all, say
     finally:
-        for obj in (store, device, enum):
+        for obj in (meter, store, device, enum):
             release(obj)
 
 
 class Outputs:
     """Watches the default speakers on its own thread; `events` gets (id, name, worn)
-    each time they change (None when there are none)."""
+    each time they change (None when there are none). `sound_at` is when they last
+    made any sound."""
 
     def __init__(self, log):
         self.log = log
         self.events = queue.Queue()
         self.stopped = False
+        self.sound_at = 0.0
         threading.Thread(target=self.run, daemon=True).start()
 
     def run(self):
@@ -287,10 +317,12 @@ class Outputs:
         last = object()
         while not self.stopped:
             try:
-                now = default_output()
+                now, loud = default_output()
             except Exception:
                 self.log.exception("music: could not read the speakers")
-                now = None
+                now, loud = None, 0.0
+            if loud > 0.0005:
+                self.sound_at = time.time()
             if now != last:
                 self.events.put(now)
                 last = now
@@ -433,8 +465,8 @@ class Listener:
         self.music_guard = tk.BooleanVar(value=bool(settings.get("music_guard", True)))
         for var in (self.music_say, self.music_guard):
             var.trace_add("write", lambda *_: self.save())
-        self.media = Media(log)
-        self.media.start()
+        self.media = Media(log)   # started only while there's sound or music (it's
+        self.quiet_since = time.time()   # a PowerShell of ~90 MB)
         self.outputs = Outputs(log)
         self.music = {}               # the latest state from Windows
         self.music_said = None        # the song the last card was about
@@ -502,8 +534,20 @@ class Listener:
             except queue.Empty:
                 break
             self.music_open(url)
+        self.music_helper(now)
+
+    def music_helper(self, now):
+        """Run the media helper only while something plays: start it when the speakers
+        make a sound (any player), close it after 2 quiet minutes with no song."""
+        sounding = now - self.outputs.sound_at < 3
+        if sounding or has_song(self.music) and self.music.get("status") == "Playing":
+            self.quiet_since = now
         if not self.media.alive():
-            self.media.start()  # it restarts at most every 10 seconds
+            if sounding:
+                self.media.start()  # at most every 10 seconds
+        elif now - self.quiet_since > QUIET_CLOSE and now - self.music_sent > QUIET_CLOSE:
+            self.music_log.info("music: quiet for 2 minutes, closing the helper")
+            self.media.rest()  # keeps the last song known, so "play" resumes it
 
     def music_changed(self, state):
         before, self.music = self.music, state
@@ -579,6 +623,16 @@ class Listener:
         self.worn_paused = False
         self.media.send(op)
 
+    def lost_player(self):
+        """The player is open but Windows has lost track of it (it drops a paused one
+        after a few seconds on the lock screen): show it, so you can press play."""
+        if not player_windows():
+            return False
+        show_player()
+        self.say("Windows lost track of the player, so here it is: press play.",
+                 seconds=6, tag="Music")
+        return True
+
     def music_command(self, op, query=""):
         song = has_song(self.music)
         if op == "next?":
@@ -590,7 +644,7 @@ class Listener:
         if op in ("toggle", "pause", "next", "prev"):
             if not song:
                 if op == "toggle":
-                    return self.music_command("any")
+                    return self.lost_player() or self.music_command("any")
                 self.say("Nothing's playing. Try \u201cplay lofi\u201d.", seconds=5,
                          tag="Music")
                 return
@@ -600,7 +654,7 @@ class Listener:
             if song:
                 self.output_paused = None
                 self.music_send("play")
-            else:
+            elif not self.lost_player():
                 self.music_command("any")
         elif op == "any":
             if song and self.music.get("status") != "Playing":

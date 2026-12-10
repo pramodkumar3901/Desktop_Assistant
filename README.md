@@ -191,7 +191,8 @@ YouTube Music runs in its own small Microsoft Edge window, with a separate Edge 
 `%LOCALAPPDATA%\Blip\music-profile`. The first time, it opens on Google's sign-in page:
 sign in once so your Premium and playlists work. After that the window hides itself, off the
 taskbar too, once a song starts: **Show the player** brings it back. Blip reads and controls the music through Windows' media controls, so
-it also shows songs from Spotify or any other player. To find a song, Blip searches
+it also shows songs from Spotify or any other player. That reader starts only while your speakers
+play something and closes after two quiet minutes, so it costs no memory the rest of the time. To find a song, Blip searches
 YouTube for what you typed.
 
 ## Improve what you select
@@ -313,6 +314,11 @@ and how to read its answer.
   turns back. It also hops over the cursor when the only way out is past it.
 - **Mouse:** rest the pointer on Blip for about a second without clicking and it steps
   aside. Move onto it and click as usual, and it stays put.
+- **Sharing your screen:** when Teams or Zoom shares a whole screen, Blip leaps to one of
+  your other screens and stays off the shared one, even if you drag it back. While any
+  screen is shared (a browser meeting too, which doesn't say which screen), Blip and its
+  cards are also left out of the share: you still see them, the others don't. Turn it off
+  under **Settings > Keep off screens I'm sharing**.
 
 For this, Blip only asks Windows **where** the typing cursor is, never what you type or
 what's in the window. Browsers, apps built on them (such as VS Code, Slack and the Claude app) and
