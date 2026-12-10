@@ -455,9 +455,23 @@ gh release create v1.1.0 --title "Blip 1.1.0" --notes "- What changed, first lin
 
 ## Needs
 
-- Windows and Python 3 (standard library only, nothing to install)
+- Windows and Python 3 (standard library only, nothing to install). No Python? Download
+  the [installer](https://github.com/pramodkumar3901/Desktop_Assistant/releases/download/installer/Blip-windows.zip) instead: it brings its own Python
 - The `claude` command, signed in, or another [AI service](#ai-service)
 - For [music](#music): Microsoft Edge and a YouTube Music account
+
+### Blip's own Python
+
+No Python? Download the **[installer](https://github.com/pramodkumar3901/Desktop_Assistant/releases/download/installer/Blip-windows.zip)** (about 15 MB), unzip it anywhere and
+double-click **`Start Blip.cmd`**. It has a `runtime` folder with just the parts of Python
+that Blip uses (about 37 MB unzipped), and on its first run it updates itself to the
+latest version. In a copy with Python, make the same folder with
+`python tools\make_runtime.py`.
+
+With it, Blip runs as **Blip.exe**, so that's its name in Task Manager's **Details** tab.
+Blip.exe is an unchanged copy of Python's signed launcher, so Windows (and Smart App
+Control) still trusts it; that's also why the **Processes** tab still calls it "Python".
+Updates leave the folder alone.
 
 ## Dialogue language
 

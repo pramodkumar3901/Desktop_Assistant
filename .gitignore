@@ -5,6 +5,11 @@ blip.log
 # One-click shortcuts point to paths on one PC; see the README to make your own
 *.lnk
 __pycache__/
+# Blip's own Python and the zips made with it (tools/make_runtime.py)
+runtime/
+runtime.new/
+runtime.old*/
+installer/
 blip_update.json
 .update_backup/
 blip_recent.json
