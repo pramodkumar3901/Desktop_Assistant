@@ -8,6 +8,7 @@ The conversation is a list of (who, text): "blip" is a rewrite, "you" is feedbac
 import ctypes
 import ctypes.wintypes
 import tkinter as tk
+from tkinter import font as tkfont
 
 TITLE = "Blip · Draft helper"
 HINT = "Tell Blip what to change.   Enter sends · Shift+Enter adds a line"
@@ -15,17 +16,23 @@ MAX_FEEDBACK = 2000
 ASK_HINT = "Enter sends · Esc closes"
 MAX_ASK = 20000
 ASK_LINES = (2, 8)       # the box grows from this many lines to this many
+# The now-playing buttons: Windows 11's icon font, else Windows 10's, else plain symbols.
+ICON_FONTS = ("Segoe Fluent Icons", "Segoe MDL2 Assets")
+ICONS = {"prev": "\ue892", "next": "\ue893", "pause": "\ue769", "play": "\ue768"}
+SYMBOLS = {"prev": "\u23ee", "next": "\u23ed", "pause": "\u23f8", "play": "\u25b6"}
 
 
 class AskBox:
     """A small card above Blip with a box for a question or a task."""
 
     def __init__(self, master, colors, fonts, width, draft, on_send, links, on_close,
-                 title="ASK BLIP"):
-        """colors: card, raised, border, text, muted, accent. fonts: body, small, tag.
-        links: [(label, action)] along the bottom. on_send(text) returns True if it
-        was taken. on_close(draft) gets whatever is left unsent."""
-        self.on_send, self.on_close = on_send, on_close
+                 title="ASK BLIP", on_music=None):
+        """colors: card, raised, border, text, muted, accent. fonts: body, small, tag,
+        tiny. links: [(label, action)] along the bottom. on_send(text) returns True if it
+        was taken. on_close(draft) gets whatever is left unsent. on_music(op), with op
+        prev, toggle or next, runs the now-playing strip's buttons (see set_music)."""
+        self.on_send, self.on_close, self.on_music = on_send, on_close, on_music
+        self.colors, self.fonts, self.width = colors, fonts, width
         c = colors
 
         win = self.win = tk.Toplevel(master)
@@ -52,6 +59,31 @@ class AskBox:
         label(head, "●", color=c["accent"], font="tag").pack(side="left")
         label(head, title, font="tag").pack(side="left", padx=(4, 0))
         label(head, "×", self.close).pack(side="right")
+
+        # Now playing: one slim line, shown only while there's a song (set_music).
+        self.music_row = tk.Frame(card, bg=c["card"])
+        self.music_after = head
+        self.music_pad = pad
+        self.music_note = tk.Label(self.music_row, text="\u266a", font=fonts["tiny"],
+                                   bg=c["card"], fg=c["accent"], bd=0)
+        self.music_note.pack(side="left")
+        self.music_label = tk.Label(self.music_row, text="", font=fonts["tiny"], bg=c["card"],
+                                    fg=c["muted"], bd=0, anchor="w")
+        self.music_label.pack(side="left", padx=(4, 0), fill="x", expand=True)
+        self.music_buttons = {}
+        family = next((f for f in ICON_FONTS if f in tkfont.families(master)), None)
+        self.glyphs = ICONS if family else SYMBOLS
+        icon_font = tkfont.Font(master, family=family, size=fonts["tiny"].cget("size")) \
+            if family else fonts["tiny"]
+        for op, glyph in (("next", "next"), ("toggle", "pause"), ("prev", "prev")):
+            button = tk.Label(self.music_row, text=self.glyphs[glyph], font=icon_font,
+                              bg=c["card"], fg=c["muted"], bd=0, cursor="hand2")
+            button.bind("<Button-1>", lambda e, o=op: self.music_press(o))
+            button.bind("<Enter>", lambda e, b=button: b.config(fg=c["text"]))
+            button.bind("<Leave>", lambda e, b=button: b.config(fg=c["muted"]))
+            button.pack(side="right", padx=(7, 0))
+            self.music_buttons[op] = button
+        self.music_shown = False
 
         # The text box fills a frame of a fixed pixel width, whatever the font.
         holder = tk.Frame(card, bg=c["card"], width=width)
@@ -80,6 +112,39 @@ class AskBox:
 
     def text(self):
         return self.entry.get("1.0", "end-1c")
+
+    def music_press(self, op):
+        if self.on_music:
+            self.on_music(op)
+
+    def set_music(self, text, playing):
+        """Show `text` (the song) in the strip, or hide the strip when text is empty."""
+        if not self.alive():
+            return
+        if not text:
+            if self.music_shown:
+                self.music_row.pack_forget()
+                self.music_shown = False
+                self.replace()
+            return
+        font = self.fonts["tiny"]
+        room = self.width - 3 * font.measure("\u23ed   ") - font.measure("\u266a ")
+        if font.measure(text) > room:
+            while text and font.measure(text + "\u2026") > room:
+                text = text[:-1]
+            text = text.rstrip() + "\u2026"
+        self.music_label.config(text=text, fg=self.colors["text" if playing else "muted"])
+        self.music_note.config(fg=self.colors["accent" if playing else "muted"])
+        self.music_buttons["toggle"].config(text=self.glyphs["pause" if playing else "play"])
+        if not self.music_shown:
+            self.music_row.pack(fill="x", padx=self.music_pad, pady=(2, 0),
+                                after=self.music_after)
+            self.music_shown = True
+            self.replace()
+
+    def replace(self):
+        if self.anchor:
+            self.place(*self.anchor)
 
     @staticmethod
     def button_down():

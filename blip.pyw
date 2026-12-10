@@ -42,6 +42,7 @@ import blip_improve
 import blip_providers
 import blip_session
 import blip_malayalam as ml
+import blip_music
 import blip_skills
 import blip_windows
 
@@ -65,7 +66,7 @@ SKILL_WAIT = 10 * 60     # a triggered skill that can't run for this long is dro
 
 # Releases and updates. Bump VERSION, merge, then publish a GitHub release tagged
 # v<VERSION>; every Blip finds it, downloads it and installs it.
-VERSION = "1.13.2"
+VERSION = "1.14.0"
 UPDATE_REPO = "pramodkumar3901/Desktop_Assistant"
 UPDATE_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 UPDATE_FIRST_CHECK = 45        # seconds after starting
@@ -1060,7 +1061,7 @@ CLAUDE_HELP = (
 
 # --- The pet -----------------------------------------------------------------
 
-class Blip(blip_helper.Assistant, blip_improve.Improver):
+class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
     FRAME_MS = 33
 
     def __init__(self, root, lines, alerts=None, hotkeys=None, parent=None, task=None):
@@ -1191,6 +1192,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.tag_font = tkfont.Font(family=family, size=8, weight="bold")
         self.detail_font = tkfont.Font(family=family, size=10, slant="italic")
         self.chat_font = tkfont.Font(family=family, size=10)
+        self.tiny_font = tkfont.Font(family=family, size=8)
         self.menu_font = tkfont.Font(family="Segoe UI", size=10)
         self.menu_heading = tkfont.Font(family="Segoe UI", size=9, weight="bold")
         self.card_size = (0, 0)
@@ -1231,6 +1233,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             blip_providers.use(settings.get("provider", blip_providers.DEFAULT))
             self.brain_var = tk.StringVar(value=blip_providers.current().key)
             self.init_assistant(settings, log)
+            self.init_music(settings, log)
             self.init_improve(settings, rewrite_text, {
                 "transparent": TRANSPARENT, "mix": mix,
                 "colors": {"card": CARD, "raised": CARD_RAISED, "border": CARD_BORDER_HI,
@@ -1342,6 +1345,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
         self.assistant_menu(submenu(menu, "My day"))
         self.focus_menu(submenu(menu, "Focus"))
+        self.music_menu(submenu(menu, "Music"))
         menu.add_separator()
 
         fun = submenu(menu, "Fun")
@@ -1468,7 +1472,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         for font, points in ((self.bubble_font, 8.5), (self.button_font, 7.5),
                              (self.malayalam_font, 9.5),
                              (self.tag_font, 6), (self.detail_font, 8),
-                             (self.chat_font, 8.5),
+                             (self.chat_font, 8.5), (self.tiny_font, 7.5),
                              (self.menu_font, 10), (self.menu_heading, 9)):
             pixels(font, points, self.ui, 8)
         pixels(self.small_font, 7, self.s, 5)
@@ -1604,7 +1608,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
                        "provider": blip_providers.current().key,
                        "language": "ml" if ml.on else "en",
                        "models": self.models,
-                       **self.assistant_settings(), **self.improve_settings()})
+                       **self.assistant_settings(), **self.improve_settings(),
+                       **self.music_settings()})
 
     def on_press(self, event):
         if self.door:
@@ -1966,7 +1971,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
                  "border": CARD_BORDER_HI, "text": CARD_TEXT, "muted": CARD_MUTED,
                  "accent": EYE},
                 {"body": self.chat_font, "small": self.menu_heading,
-                 "tag": self.tag_font, "button": self.button_font})
+                 "tag": self.tag_font, "button": self.button_font, "tiny": self.tiny_font})
 
     def chat_folder(self):
         return self.chat_dir if os.path.isdir(self.chat_dir) else str(CHAT_FOLDER)
@@ -1993,7 +1998,10 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
 
         colors, fonts = self.chat_style()
         self.ask_box = blip_chat.AskBox(self.root, colors, fonts, self.upx(270),
-                                        self.ask_draft, self.handle_message, links, closed)
+                                        self.ask_draft, self.handle_message, links, closed,
+                                        on_music=self.music_command)
+        if blip_music.has_song(self.music):
+            self.ask_box.set_music(blip_music.now_text(self.music), self.music_playing())
         self.ask_at = None
         self.place_ask()
         self.ask_box.focus()
@@ -2828,6 +2836,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             self.draft_chat.win.withdraw()
 
     def close(self):
+        if self.parent is None:
+            self.stop_music()
         if self.chat_turn:
             self.chat_turn.stopped = True
             self.chat_turn.kill()
@@ -3051,7 +3061,9 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
         self.hush()
         self.stop_skill()
         choices = [a for a in ANTICS if a[0] != self.last_antic]
-        if not self.parent:
+        if not self.parent and self.music_playing() and random.random() < 0.6:
+            choices = [a for a in ANTICS if a[0] in ("dance", "moonwalk")]  # grooving along
+        elif not self.parent:
             choices += [(f"skill:{n}", k.random, 0.0) for n, k in self.library.skills.items()
                         if k.random and n not in self.skills_off
                         and f"skill:{n}" != self.last_antic]
@@ -4211,8 +4223,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             return "phone"  # a Claude Code alert came in
         if act is None and self.working_on_claude(now):
             return "laptop"  # keeping Claude company while it works
-        if act in ("dance", "moonwalk"):
-            return "music"
+        if act in ("dance", "moonwalk") or self.parent is None and self.music_playing():
+            return "music"  # headphones on, player in hand
         return self.rotation_pick(now)
 
     def rotation_pick(self, now):
@@ -5022,6 +5034,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver):
             if self.alive:
                 self.assistant_step(now)
                 self.improve_step(now)
+                self.music_step(now)
             if self.hidden and self.chat_turn and any(
                     kind in ("permission", "reply", "error")
                     for _, kind, _ in list(self.chat_events.queue)):
