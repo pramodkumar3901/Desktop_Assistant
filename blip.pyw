@@ -1845,7 +1845,10 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
     def say(self, text, seconds=None, buttons=(), tag="Blip", detail=None, accent=None,
             width=190, owner=None):
         """Show a speech card: the line, an optional quote and buttons, under a small
-        header when it's about something (an update, a session, your day)."""
+        header when it's about something (an update, a session, your day). Nothing is
+        said while Blip is hidden: no card, and nothing kept for later."""
+        if getattr(self.parent or self, "hidden", False):
+            return
         now = time.time()
         if seconds is None:
             seconds = max(4.0, 2.0 + len(text) * 0.08 + len(detail or "") * 0.03)
@@ -2831,6 +2834,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
             return
         if self.hidden:
             self.hidden = False
+            self.held.clear()  # no catch-up of what came while it was away
             self.root.deiconify()
             if self.chat_open():
                 self.draft_chat.win.deiconify()
@@ -2840,6 +2844,7 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
 
     def hide_now(self):
         self.hidden = True
+        self.pending_alerts.clear()
         self.close_improve(release=False)
         if self.ask_box:
             self.ask_box.close()
@@ -4917,6 +4922,18 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                 del self.claude_working[sid]
         return bool(self.claude_working) and self.claude_alerts.get()
 
+    def drop_alerts(self):
+        """While hidden: Claude Code events are let go, only keeping track of which
+        sessions are working."""
+        while True:
+            try:
+                event = self.alerts.get_nowait()
+            except queue.Empty:
+                break
+            if event.get("hook_event_name") in ("Stop", "SessionEnd", "SessionStart"):
+                self.claude_working.pop(str(event.get("session_id") or ""), None)
+        self.pending_alerts.clear()
+
     def take_alerts(self):
         """Show Claude Code events, waiting while Blip is held or mid-leap."""
         while True:
@@ -5128,6 +5145,8 @@ class Blip(blip_helper.Assistant, blip_improve.Improver, blip_music.Listener):
                     kind in ("permission", "reply", "error")
                     for _, kind, _ in list(self.chat_events.queue)):
                 self.toggle_hidden()  # Claude needs you, or has your answer
+            if self.hidden:
+                self.drop_alerts()  # nothing waits to be shown when it comes back
             if self.hidden or not self.alive:
                 return  # out through the door; the tray icon brings Blip back
         if self.parent:
